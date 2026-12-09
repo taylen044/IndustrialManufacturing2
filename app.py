@@ -45,7 +45,11 @@ ART={
 'Backtesting Lab':'<path d="M20 125H240M35 115L70 80L105 95L145 55L180 75L230 25"/><path d="M35 125V138M95 125V138M155 125V138M215 125V138"/><circle cx="145" cy="55" r="5" fill="#E5BA80"/>',
 'Methodology':'<path d="M45 20H210V140H45ZM65 45H190M65 65H190M65 85H135M65 105H135"/><circle cx="175" cy="108" r="18"/><path d="M165 108L173 116L187 98"/>'}
 ICONS=['◈','⌕','▥','▣','⇄','◉','↗','≡']
+ART['Conviction Lab']='<circle cx="135" cy="80" r="55"/><circle cx="135" cy="80" r="35"/><path d="M135 15V145M70 80H200M90 35L180 125M90 125L180 35"/><circle cx="135" cy="80" r="8" fill="#E5BA80"/>'
+ICONS.append('◎')
 PAGES=list(ART)
+PAGES.remove('Conviction Lab'); PAGES.insert(PAGES.index('Methodology'),'Conviction Lab')
+ICONS[-2:]=['◎','≡']
 def page_banner(page):
  title='Industrial Manufacturing' if page=='Market Overview' else page
  svg='<svg class="forge-art" viewBox="0 0 260 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#80B3BF" stroke-opacity=".17"/></pattern></defs><rect width="260" height="160" fill="url(#grid)"/><g fill="none" stroke="#A8D1D7" stroke-width="1.3">'+ART[page]+'</g></svg>'
@@ -89,6 +93,7 @@ for key in ['strategy_preset','ranking_basis']+[name+group for name in PRESETS f
  if key in st.session_state: st.session_state[key]=st.session_state[key]
 # Render the same controls in exactly one location, before computing scores.
 PAGE_INTROS={'Market Overview': 'Explore the industrial manufacturing industry through an interactive financial lens. Discover leading investment candidates, compare manufacturing groups and investigate historical performance. **See how your investment preferences influence company rankings** by adjusting the financial factor weights in the sidebar.', 'Stock Screener': 'Discover potential investment opportunities by building your own financial ranking system. Adjust factor weights, customize individual financial metrics and filter companies based on your investment criteria. **Your rankings update as you experiment**, allowing you to identify companies that align with your investment strategy.', 'Chart Playground': 'Explore relationships between financial metrics through interactive visualizations. Select individual companies, apply financial criteria or choose stocks based on their overall or custom rankings. **Build your own charts** to identify trends, compare financial performance and investigate unusual companies.', 'Company Analysis': "Take a closer look at individual manufacturing companies. Explore historical stock prices, financial statements, profitability, valuation and financial health. **Investigate what drives each company's ranking** and identify its relative strengths and weaknesses.", 'Peer Comparison': 'Compare manufacturing companies side by side using financial ratios and factor scores. Evaluate how companies perform relative to their manufacturing groups and one another. **Identify competitive strengths and weaknesses** across multiple financial categories.', 'Portfolio Builder': 'Construct a hypothetical investment portfolio by selecting companies and adjusting their allocations. Explore historical returns, volatility, diversification and risk-adjusted performance. **Experiment with different portfolio weights** to understand how investment decisions affect overall portfolio performance.', 'Backtesting Lab': 'Investigate how quantitative investment strategies would have performed historically. Customize financial factor weights, portfolio size, rebalancing frequency and transaction costs. **Compare simulated investment performance against market benchmarks** to evaluate historical strategy performance.', 'Methodology': 'Understand the financial concepts and calculations behind the research platform. Explore how financial metrics, percentile rankings, factor weights and historical simulations are used to evaluate companies. **Understand what drives the results**, rather than relying solely on the rankings.'}
+PAGE_INTROS['Conviction Lab']='Stress-test company rankings across different investment philosophies and sampled factor weights. **Explore whether a company remains attractive when your assumptions change.**'
 page_banner(page)
 st.markdown(PAGE_INTROS[page])
 if page=='Market Overview': st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
@@ -415,6 +420,9 @@ elif page=='Portfolio Builder':
   fig.update_layout(xaxis_title='Estimated annual volatility (%)',yaxis_title='Historical annual mean return (%)'); chart(fig)
  st.caption('The frontier uses historical arithmetic mean returns and annualized covariance, not CAPM forecasts. Optimization is numerical and sensitive to the selected sample; maximum Sharpe is a numerical estimate.')
  st.download_button('Download portfolio allocations',alloc.to_csv(index=False),'portfolio_allocations.csv'); st.download_button('Download historical performance',comp.to_csv(),'portfolio_performance.csv')
+elif page=='Conviction Lab':
+ from research_labs import conviction
+ conviction(d,scope,base_scores,PRESETS,threshold)
 elif page=='Backtesting Lab':
  from backtest_ui import show
  show()

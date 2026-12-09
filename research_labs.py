@@ -1,0 +1,98 @@
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+
+def scenario_ranks(scores, weights):
+    a=scores.to_numpy(float); w=np.asarray(weights,float)
+    valid=np.isfinite(a); den=valid.astype(float)@w.T
+    num=np.nan_to_num(a,nan=0)@w.T
+    result=np.divide(num,den,out=np.full_like(num,np.nan),where=(den>0)&(den>=.8*w.sum(axis=1)))
+    return pd.DataFrame(result,index=scores.index).rank(ascending=False,method='min')
+
+
+def conviction(d, scope, scores, presets, threshold):
+    st.subheader('Does your investment thesis survive changing priorities?')
+    st.caption('Full-universe ranks using fixed factor scores and equal metric weights within each factor. Sidebar custom weights do not affect this experiment; group filters only control which companies you can select.')
+    ticker=st.selectbox('Company',sorted(scope.Ticker),key='conv_ticker')
+    idx=d.index[d.Ticker.eq(ticker)][0]
+    presets={**presets,'Momentum':[0,0,0,0,0,100,0]}
+    ranks=scenario_ranks(scores,list(presets.values()))
+    r=pd.DataFrame({'Investment philosophy':list(presets),'Rank':ranks.loc[idx].values})
+    st.plotly_chart(px.bar(r.dropna(),x='Rank',y='Investment philosophy',orientation='h',text='Rank',title='Rank by investment philosophy (lower is better)').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
+    st.caption('Missing bars mean insufficient factor coverage under that philosophy.')
+    a,b,c=st.columns(3)
+    n=a.selectbox('Weight combinations',[250,1000,2500],index=1)
+    spread=b.selectbox('Weight variation',['Near balanced','Broad variation','Extreme variation'])
+    top=c.slider('Top rank cutoff',1,len(d),min(20,len(d)))
+    rng=np.random.default_rng(42); alpha={'Near balanced':40,'Broad variation':7,'Extreme variation':1}[spread]
+    w=rng.dirichlet(np.asarray(presets['Balanced'])/100*alpha,size=n)
+    rr=scenario_ranks(scores,w); row=rr.loc[idx]; eligible=row.notna(); qualified=(row<=top)&eligible
+    # Candidate percentile follows the main app's average-tie percentile convention.
+    counts=rr.notna().sum(axis=0)
+    # Average tied ranks can be recovered by ranking the minimum ranks again.
+    avg=rr.rank(axis=0,ascending=True,method='average')
+    percentile=(counts-avg.loc[idx])/(counts-1).replace(0,np.nan)*100
+    percentile=percentile.where(counts.ne(1),50).where(eligible)
+    robust=(percentile>=threshold).sum()/n*100
+    a,b,c,e=st.columns(4); a.metric('FORGE robustness',f'{robust:.1f}%'); b.metric(f'Top {top} frequency',f'{qualified.mean()*100:.1f}%'); c.metric('Median eligible rank',f'{row.median():.1f}' if eligible.any() else 'N/A'); e.metric('Eligible scenarios',f'{eligible.mean()*100:.1f}%')
+    st.write(f'{ticker} qualifies as a long candidate in {robust:.1f}% of all sampled weight combinations at the sidebar threshold of {threshold}. Ineligible scenarios count as failures. This measures sensitivity to preferences, not probability of future returns.')
+    if eligible.any():
+        st.plotly_chart(px.histogram(pd.DataFrame({'Rank':row.dropna()}),x='Rank',nbins=20,title='Distribution of eligible ranks').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
+        st.caption('A narrow distribution indicates a more stable rank; a wide distribution indicates sensitivity to weighting choices.')
+    summary=pd.DataFrame({'Ticker':d.Ticker,'Top cutoff frequency (%)':rr.le(top).mean(axis=1)*100,'Median eligible rank':rr.median(axis=1),'Eligible scenarios (%)':rr.notna().mean(axis=1)*100})
+    st.subheader('Compare ranking stability'); st.dataframe(summary[summary.Ticker.isin(scope.Ticker)].sort_values('Top cutoff frequency (%)',ascending=False),hide_index=True,use_container_width=True)
+    st.download_button('Download robustness results',summary.to_csv(index=False),'forge_robustness.csv')
+    with st.expander('Method and limitations'):
+        st.write('Seeded Dirichlet sampling generates nonnegative weights summing to 100%, centered on Balanced weights. Variation controls concentration. Scores require at least 80% weighted factor coverage; underlying factor scores require 60% metric coverage. Results depend on the sampling distribution and current data snapshot. No future returns are tested here.')
+
+
+def factor_observations(prepared, metric, direction, start, end, horizon, frequency):
+    p,b,f,signals=prepared; dates=p.index; records=[]
+    months={'Quarterly':3,'Semi-annually':6,'Annually':12}[frequency]
+    candidates=dates[(dates>=pd.Timestamp(start))&(dates<=pd.Timestamp(end))]
+    periods=pd.Series(candidates,index=candidates).groupby([(candidates.year),((candidates.month-1)//months)]).first()
+    for day in periods:
+        pos=dates.get_loc(day); finish=pos+horizon
+        if pos==0 or finish>=len(dates) or dates[finish]>pd.Timestamp(end): continue
+        signal=dates[pos-1]
+        if metric in signals: x=signals[metric].loc[signal]
+        else: x=f[f['Available Date'].le(signal)&f['Fiscal Date'].ge(signal-pd.Timedelta(days=550))].drop_duplicates('Ticker',keep='last').set_index('Ticker')[metric]
+        x=x.reindex(p.columns).replace([np.inf,-np.inf],np.nan).dropna(); x=x[p.loc[signal,x.index].notna() & p.loc[day,x.index].notna()]
+        if len(x)<25: continue
+        # Keep tied factor values together; omit dates without five distinct groups.
+        q=pd.qcut(x*direction,5,labels=False,duplicates='drop')
+        if q.nunique()!=5: continue
+        ret=p.iloc[finish].reindex(x.index)/p.loc[day,x.index]-1
+        for t in x.index:
+            records.append({'Date':day,'Signal date':signal,'End date':dates[finish],'Ticker':t,'Factor value':x[t],'Quintile':int(q[t])+1,'Forward return (%)':ret[t]*100})
+    return pd.DataFrame(records)
+
+
+def effectiveness(prepared):
+    import backtest as bt
+    st.subheader('Which factors have historically separated winners from losers?')
+    st.write('Choose a factor. At each review, split eligible stocks into five groups from least to most desirable, then measure their subsequent returns. This is a historical association study, not a trading simulation.')
+    directions={m:v for group in bt.GROUPS.values() for m,v in group.items()}
+    a,b,c=st.columns(3); metric=a.selectbox('Historical factor',list(directions),key='eff_metric'); horizon=b.selectbox('Forward return period',[63,126,252],format_func=lambda x:f'{x//21} months (~{x} trading days)'); frequency=c.selectbox('Review frequency',['Quarterly','Semi-annually','Annually'])
+    p=prepared[0]; a,b=st.columns(2); start=a.date_input('Study start',max(p.index[0],pd.Timestamp('2023-01-01')).date(),min_value=p.index[0].date(),max_value=p.index[-1].date(),key='eff_start'); end=b.date_input('Study end',p.index[-1].date(),min_value=p.index[0].date(),max_value=p.index[-1].date(),key='eff_end')
+    if start>=end: st.warning('Choose an end date after the start.'); return
+    if st.button('Run factor study',type='primary'):
+        with st.spinner('Testing historical factor groups...'):
+            st.session_state['eff_result']=(metric,horizon,frequency,start,end,factor_observations(prepared,metric,directions[metric],start,end,horizon,frequency))
+    result=st.session_state.get('eff_result')
+    if not result: return
+    m,h,fr,s,e,obs=result; st.caption(f'Last completed study: {m} | {h} trading days | {fr} | {s} to {e}. Run again after changing settings.')
+    if obs.empty: st.warning('No completed review dates with five eligible groups. Try a longer period or another factor.'); return
+    valid=obs.dropna(subset=['Forward return (%)']); means=valid.groupby(['Date','Quintile'])['Forward return (%)'].mean().unstack().reindex(columns=range(1,6)).dropna()
+    if means.empty: st.warning('No review dates have usable returns in all five groups.'); return
+    avg=means.mean(); spread=means[5]-means[1]; a,b,c=st.columns(3); a.metric('Most desirable group',f'{avg[5]:.2f}%'); b.metric('Q5 minus Q1',f'{spread.mean():+.2f} pp'); c.metric('Reviews with Q5 ahead',f'{(spread>0).mean()*100:.1f}%')
+    chart=pd.DataFrame({'Group':['Q1 · Least desirable','Q2','Q3','Q4','Q5 · Most desirable'],'Mean forward return (%)':avg.values})
+    st.plotly_chart(px.bar(chart,x='Group',y='Mean forward return (%)',color='Group',color_discrete_sequence=['#A95F56','#B58D78','#8C9CA1','#73A5A5','#397D8C'],title='Average subsequent return by factor group').update_layout(showlegend=False),theme=None,use_container_width=True)
+    st.write(f'The most desirable {m} group returned {spread.mean():+.2f} percentage points relative to the least desirable group on average across {len(means)} completed reviews. This is descriptive evidence, not proof of predictive power.')
+    st.plotly_chart(px.bar(spread.rename('Q5 minus Q1 (pp)').reset_index(),x='Date',y='Q5 minus Q1 (pp)',title='Did the factor work consistently across review dates?'),theme=None,use_container_width=True)
+    st.caption(f'{len(obs):,} stock-review observations; {obs["Forward return (%)"].isna().sum():,} missing endpoint returns excluded. Only dates with returns in all five groups contribute to averages. Each review receives equal weight.')
+    st.download_button('Download factor observations',obs.to_csv(index=False),'forge_factor_study.csv')
+    with st.expander('Method and limitations'):
+        st.write('Uses USD stocks in the current research universe, prior trading-day signals, assumed financial availability dates and adjusted close returns from review day to the specified future trading day. Lower-is-better factors are reversed before grouping. Ties remain together; dates without five groups are skipped. Missing future quotes are excluded, which can bias results. Overlapping return windows are not independent; no significance or causal claims are made. Survivorship bias, restatements and multiple testing remain limitations. No transaction costs are applied because these are group return observations, not a portfolio strategy.')

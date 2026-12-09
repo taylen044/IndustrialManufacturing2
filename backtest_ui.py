@@ -163,7 +163,7 @@ def individual():
 def show():
     st.markdown('**How backtesting works:** Rank stocks using information estimated to be available at each historical decision date, buy the leading eligible stocks, and repeat at each rebalance. Compare the resulting investment with two benchmarks.')
     st.caption('SPY tracks the S&P 500 (broad US market). XLI tracks the industrial sector of the S&P 500. The historical model uses USD-listed stocks and is independent of the current screener settings.')
-    mode=st.radio('Research section',['Run Your Own Backtest','Compare Strategies','Individual Stock Backtesting','Advanced Research'],horizontal=True)
+    mode=st.radio('Research section',['Run Your Own Backtest','Compare Strategies','Individual Stock Backtesting','Factor Effectiveness Lab','Advanced Research'],horizontal=True)
     if mode=='Compare Strategies':
         st.subheader('Compare six investment approaches')
         table(pd.DataFrame(list(DESCRIPTIONS.items()),columns=['Strategy','What it prioritizes']))
@@ -188,6 +188,9 @@ def show():
             st.subheader('2. Understand your results'); st.caption('Last completed simulation. Run again after changing settings.'); results(*st.session_state['own_result'],'own')
     elif mode=='Individual Stock Backtesting':
         individual()
+    elif mode=='Factor Effectiveness Lab':
+        from research_labs import effectiveness
+        effectiveness(prepared())
     else:
         research=st.selectbox('Research question',['Diversification','Rebalancing frequency','Transaction costs','Separate evaluation period'])
         if research=='Diversification': st.write('Does holding more stocks reduce volatility?'); table(saved('diversification_summary.csv'))
