@@ -215,8 +215,40 @@ elif page=='Company Analysis':
  t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company); st.write(r.Signal, ' | ',r.Sector)
  a,b,c,e=st.columns(4); a.metric('Overall Score',f'{r["Overall Score"]:.2f}'); b.metric('Overall Rank',f'{r["Overall Rank"]:.0f}' if pd.notna(r['Overall Rank']) else 'N/A'); c.metric('Custom Score',f'{r["Custom Score"]:.2f}'); e.metric('Custom Rank',f'{r["Custom Rank"]:.0f}' if pd.notna(r['Custom Rank']) else 'N/A')
  st.caption('Overall ranks use the full universe; custom ranks follow the selected ranking basis.')
+ percentile=r['Custom Percentile']; signal=r['Signal']; strong_threshold=max(90,threshold)
+ if pd.isna(percentile):
+  st.info('**Insufficient data.** A valid custom ranking could not be calculated with the selected weights and available financial data.')
+ else:
+  if signal=='Strong long candidate': reason=f'The custom percentile meets the strong long candidate threshold of {strong_threshold}.'
+  elif signal=='Long candidate': reason=f'The custom percentile meets the minimum long candidate threshold of {threshold}, but is below the strong candidate threshold of {strong_threshold}.'
+  else: reason=f'The custom percentile is below the minimum long candidate threshold of {threshold}. This does not imply a short recommendation.'
+  active_scores=scores.loc[r.name].where(pd.Series(weights).gt(0)).dropna().sort_values(ascending=False)
+  detail=''
+  if len(active_scores):
+   detail=' Highest active factor scores: '+', '.join(f'{g} ({v:.1f}/100)' for g,v in active_scores.head(2).items())+'.'
+   if len(active_scores)>2: detail+=f' Lowest active factor score: {active_scores.index[-1]} ({active_scores.iloc[-1]:.1f}/100).'
+  message=f'**{signal}.** Custom score: {r["Custom Score"]:.2f}/100; custom percentile: {percentile:.1f}/100 (minimum {threshold}; {relative.lower()}). {reason}{detail}'
+  if signal in ['Strong long candidate','Long candidate']: st.success(message)
+  else: st.info(message)
+
  b,c=st.columns(2); b.metric('Price',f'{r["Stock Price"]:.2f} {r.Currency}'); c.metric('ROIC',f'{r.ROIC:.2%}')
+ st.subheader('Financial factor scores')
  chart(px.bar(x=list(GROUPS),y=scores.loc[r.name].values,labels={'x':'Factor','y':'Score'},range_y=[0,100]))
+ st.subheader('Financial ratio profile')
+ st.caption('Select financial metrics to compare. Raw values may have different units and scales; percentile scores provide a common 0–100 scale.')
+ profile_metrics=st.multiselect('Financial metrics',METRICS,default=['STA','SNOA','B/M','GPA','Altman Z'],key='company_profile_metrics')
+ profile_mode=st.radio('Display values',['Raw financial values','Overall percentiles','Custom ranking basis percentiles'],horizontal=True,key='company_profile_mode')
+ profile_suffix='' if profile_mode=='Raw financial values' else (' Percentile' if profile_mode=='Overall percentiles' else suffix)
+ profile=pd.DataFrame({'Metric':profile_metrics,'Value':[r.get(m+profile_suffix,np.nan) for m in profile_metrics]})
+ profile['Value']=pd.to_numeric(profile['Value'],errors='coerce').replace([np.inf,-np.inf],np.nan)
+ missing=profile.loc[profile.Value.isna(),'Metric'].tolist(); profile=profile.dropna(subset=['Value'])
+ if not profile.empty:
+  fig=px.bar(profile,x='Metric',y='Value',color='Metric',text='Value',labels={'Value':'Value' if not profile_suffix else 'Percentile score'})
+  fig.update_traces(texttemplate='%{y:.3f}',textposition='auto'); fig.update_layout(showlegend=False)
+  if profile_suffix: fig.update_yaxes(range=[0,105])
+  chart(fig)
+ else: st.info('Select metrics with available data to display the profile.')
+ if missing: st.caption('Unavailable values: '+', '.join(missing))
  p=prices(); p=p[p.Ticker.eq(t)].sort_values('Date'); years=st.selectbox('Price history (years)',[1,2,3,4,5],index=4); p=p[p.Date>=p.Date.max()-pd.DateOffset(years=years)]; chart(px.line(p,x='Date',y='Adj Close',title='Adjusted price history'))
  f=load('historical_financials_repaired.csv'); f=f[f.Ticker.eq(t)]; freq=st.radio('Financial frequency',['yearly','quarterly']); statement=st.selectbox('Statement',f.Statement.unique()); f=f[(f.Frequency==freq)&(f.Statement==statement)].sort_values('Date'); numeric=f.select_dtypes('number').dropna(axis=1,how='all').columns.tolist(); m=st.selectbox('Financial line item',numeric) if numeric else None
  if m: chart(px.bar(f,x='Date',y=m,title=m+' (reporting currency)'))
