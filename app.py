@@ -23,7 +23,16 @@ base_den=base_scores.notna().mul(base_weights).sum(axis=1)
 d['Overall Score']=(base_scores.fillna(0).mul(base_weights).sum(axis=1)/base_den.replace(0,np.nan)).where(base_den>=.8*base_weights.sum())
 d['Overall Rank']=d['Overall Score'].rank(ascending=False,method='min')
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
-preset=st.sidebar.selectbox('Strategy',list(PRESETS)); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup']); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
+def reset_weights():
+ st.session_state['strategy_preset']='Balanced'
+ st.session_state['ranking_basis']='Manufacturing universe'
+ for name, defaults in PRESETS.items():
+  for i, group in enumerate(GROUPS):
+   st.session_state[name+group]=defaults[i]
+ for group, metrics in GROUPS.items():
+  st.session_state['custom'+group]=False
+  for metric in metrics: st.session_state['metric'+metric]=5
+preset=st.sidebar.selectbox('Strategy',list(PRESETS),key='strategy_preset'); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup'],key='ranking_basis'); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
 weights={}; scores=pd.DataFrame(index=d.index)
 with st.sidebar.expander('Customize factor weights',expanded=True):
  for i,(group,metrics) in enumerate(GROUPS.items()):
@@ -35,6 +44,7 @@ with st.sidebar.expander('Customize factor weights',expanded=True):
   if not cols: scores[group]=np.nan; continue
   a=d[cols]; w=np.array([mw[m] for m in active]); den=a.notna().mul(w).sum(axis=1)
   scores[group]=(a.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/w.sum()>=.6)
+st.sidebar.button('Reset to Default Weights',on_click=reset_weights,use_container_width=True)
 w=pd.Series(weights); den=scores.notna().mul(w).sum(axis=1)
 d['Custom Score']=(scores.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/max(w.sum(),1)>=.8)
 if not w.sum(): st.sidebar.warning('Select at least one positive weight.')
