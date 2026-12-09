@@ -379,15 +379,11 @@ elif page=='Backtesting Lab':
  from backtest_ui import show
  show()
 else:
- st.info('Research framework: relative fundamental attractiveness, portfolio construction and historical rule-based testing. Scores are not probabilities or forecasts of future returns.')
- with st.expander('1. Research objective and data sources',expanded=True):
-  st.markdown("""This platform investigates long investment candidates in industrial manufacturing using valuation, profitability, earnings quality, growth, financial health, momentum and risk. It combines cross-sectional screening with portfolio theory and historical simulations.
-
-  Data originate from Yahoo Finance through yfinance and are stored in local CSV snapshots. Financial statements include annual and quarterly observations; historical investment simulations use adjusted closing prices. The current screener is a snapshot, not a live feed. Expedia and Costco are excluded. Portfolio simulations use USD-quoted stocks; this does not eliminate underlying foreign currency exposure. SPY represents the broad US equity market and XLI represents the US industrial sector, which is broader than manufacturing.""")
-  st.metric('Companies in current research universe',len(d))
-  st.caption('Financial statement amounts may be in different reporting currencies. Raw amounts are not necessarily directly comparable across companies.')
- with st.expander('2. Financial metrics: formulas and interpretation'):
-  st.caption('Standard financial definitions are shown below. Provider-supplied ratios and historical preprocessing conventions may differ; the exact upstream calculation of every stored ratio has not been independently verified. Higher/lower indicates the intended ranking preference, not a universal investment rule.')
+ st.subheader('Research approach')
+ st.markdown('This platform identifies potential long investments in industrial manufacturing using financial ratios, relative rankings, portfolio analysis and historical strategy testing. Data come from Yahoo Finance via yfinance and are stored in CSV snapshots, rather than a live feed.')
+ st.caption(f'{len(d)} companies in the research universe. Historical returns use adjusted closing prices.')
+ with st.expander('Financial metrics and formulas',expanded=True):
+  st.caption('Choose a category to explore the metrics. Higher or lower indicates the preferred ranking direction. Definitions are standard references; some stored provider ratios and preprocessing conventions have not been independently verified.')
   definitions=[
    ('Valuation','B/M','Book equity / market capitalization','Higher','More book equity per dollar of market value.'),
    ('Valuation','P/E','Price / trailing earnings per share','Lower','Less paid per dollar of positive earnings.'),
@@ -418,48 +414,27 @@ else:
    ('Risk','Volatility','Daily return standard deviation × sqrt(252)','Lower','Annualized return variability.'),
    ('Risk','Sharpe Ratio','(Annualized arithmetic return - risk-free rate) / annualized volatility','Higher','Excess return per unit of total risk.')]
   md=pd.DataFrame(definitions,columns=['Factor','Metric','Formula / definition','Preferred direction','Interpretation'])
-  selected=st.selectbox('Metric category',['All']+list(GROUPS),key='method_category')
-  st.dataframe(md if selected=='All' else md[md.Factor.eq(selected)],hide_index=True,use_container_width=True)
+  selected=st.selectbox('Metric category',list(GROUPS)+['All'],key='method_category')
+  st.dataframe((md if selected=='All' else md[md.Factor.eq(selected)])[['Metric','Formula / definition','Preferred direction','Interpretation']],hide_index=True,use_container_width=True)
   st.download_button('Download metric reference',md.to_csv(index=False),'metric_reference.csv')
-  st.markdown('**Altman Z-Score — original manufacturing formula**')
-  st.latex(r'Z=0.012X_1+0.014X_2+0.033X_3+0.006X_4+0.999X_5')
-  st.table(pd.DataFrame([['X1','Working capital / total assets × 100'],['X2','Retained earnings / total assets × 100'],['X3','EBIT / total assets × 100'],['X4','Market value of equity / book value of total liabilities × 100'],['X5','Sales / total assets']],columns=['Variable','Definition']))
-  st.caption('X1–X4 are percentage-point inputs; X5 is a decimal ratio. The equivalent decimal-ratio coefficients are 1.2, 1.4, 3.3, 0.6 and 0.999. Higher scores generally indicate lower financial distress risk. This reference formula does not change the stored scores or verify their upstream calculation.')
+  if selected in ['Financial Health','All']:
+   st.markdown('**Altman Z-Score**')
+   st.latex(r'Z=0.012X_1+0.014X_2+0.033X_3+0.006X_4+0.999X_5')
+   st.table(pd.DataFrame([['X1','Working capital / total assets × 100'],['X2','Retained earnings / total assets × 100'],['X3','EBIT / total assets × 100'],['X4','Market value of equity / book value of total liabilities × 100'],['X5','Sales / total assets']],columns=['Variable','Definition']))
+   st.caption('X1–X4 use percentage-point inputs; X5 is a decimal ratio. Higher Z generally indicates lower distress risk.')
+ with st.expander('Ranking system'):
+  st.markdown('Each metric is ranked by percentile, with higher percentiles indicating more attractive values. Overall Score uses fixed Balanced weights; Custom Score uses your selected weights and ranking basis. Rank 1 is the highest score.')
+  st.table(pd.DataFrame({'Factor':list(GROUPS),'Balanced weight (%)':PRESETS['Balanced']}))
+  st.markdown(f'**Long candidates:** at or above the {threshold}th Custom Score percentile. **Strong long candidates:** at or above the {max(90,threshold)}th percentile.')
+  st.caption('Missing metrics are excluded and available weights are renormalized. A factor needs 60% metric-weight coverage and a score needs 80% factor-weight coverage.')
+ with st.expander('Portfolio and backtesting methodology'):
+  st.markdown('**Portfolio Builder:** Compare allocations using historical returns, volatility, Sharpe ratio, beta and CAPM. Minimum variance minimizes portfolio risk; maximum Sharpe seeks the highest historical excess return per unit of risk. The efficient frontier illustrates the risk-return trade-off.')
+  st.markdown('**Backtesting Lab:** Test ranked portfolios or selected stocks using buy and hold, financial scores, custom financial criteria or momentum. Historical financial statements are assumed available 90 days after fiscal year-end. Signals use information available before execution; qualifying stocks are equally weighted in rule-based strategies. Trading costs are estimated from allocation changes. Cash earns no interest.')
+  st.caption('Historical rankings omit valuation because point-in-time valuation data are unavailable. SPY represents the S&P 500; XLI represents the broader industrial sector. CAGR measures compounded annual return; volatility measures return variability; Sharpe measures excess return per unit of risk.')
+ with st.expander('Research limitations'):
+  st.markdown("""- **Survivorship bias:** the current stock universe may exclude historical failures or delistings.
+- **Look-ahead risk:** reporting dates are estimated and statements may be restated.
+- **Overfitting:** strategies and portfolio weights chosen using historical results may not perform similarly in the future. Portfolio optimization is in-sample.
+- **Data and execution:** missing data, stale prices, reporting currencies and simplified trading costs may affect results. Taxes, spreads and market impact are excluded.
 
-  st.caption('FCF = operating cash flow less capital expenditures (as a positive outflow); NOPAT = net operating profit after tax; WC = working capital; TA = total assets; RE = retained earnings; MVE = market value of equity; TL = total liabilities. Negative earnings, equity or denominators can make ratios misleading.')
- with st.expander('3. Ranking methodology and factor weights'):
-  st.markdown('Each metric uses stored full-universe or manufacturing-subgroup percentiles, oriented toward the preferred direction. Overall Score uses fixed Balanced weights and equal metric weights. Custom Score uses the selected factor and metric weights. The manufacturing-group filter changes the displayed universe, not the stored metric percentiles.')
-  st.dataframe(pd.DataFrame(PRESETS,index=list(GROUPS)).T,use_container_width=True)
-  st.latex(r'G_i=\frac{\sum_{j\in A_i}w_j p_j}{\sum_{j\in A_i}w_j}')
-  st.latex(r'S=\frac{\sum_{i\in B}W_iG_i}{\sum_{i\in B}W_i}')
-  st.markdown('A is the set of available active metrics and B is the set of qualifying factors. A factor requires at least 60% of active metric weight to be available; the overall score requires at least 80% of selected factor weight. Missing values are excluded, not treated as zero. Available weights are renormalized. Rank 1 is the highest score; ties receive the minimum rank.')
- with st.expander('4. Investment classification'):
-  st.markdown('Classification is based on the percentile of the Custom Score, not the raw score itself. The percentile is 100 × (ascending average rank − 1) / (number of valid scores − 1); a single valid score receives 50. Subgroup mode calculates percentiles within each subgroup.')
-  st.table(pd.DataFrame([['Strong long candidate',f'At least {max(90,threshold)}th percentile'],['Long candidate',f'At least {threshold}th percentile, below strong threshold'],['Not a Long Candidate','Below selected threshold'],['Insufficient data','No valid custom percentile']],columns=['Classification','Current rule']))
-  st.caption('These are relative research classifications, not buy orders or forecasts.')
- with st.expander('5. Portfolio construction and modern portfolio theory'):
-  st.markdown('Portfolio Builder uses common adjusted-price history for the selected stocks and benchmarks. Weights are nonnegative and sum to one. Equal, manual, score-weighted, minimum-variance and maximum-Sharpe allocations are available. Daily arithmetic means and covariance are annualized using 252 trading days.')
-  st.latex(r'E(R_p)=w^T\mu')
-  st.latex(r'\sigma_p=\sqrt{w^T\Sigma w}')
-  st.latex(r'\beta_i=\frac{Cov(R_i,R_{SPY})}{Var(R_{SPY})}')
-  st.latex(r'E(R_i)=R_f+\beta_i(E(R_m)-R_f)')
-  st.markdown('Minimum variance minimizes portfolio variance; maximum Sharpe maximizes excess arithmetic return divided by volatility. The efficient frontier minimizes variance at target historical mean returns using numerical constrained optimization. CAPM estimates are separate from the historical mean inputs used for optimization. Historical portfolio evaluation uses the same sample as optimization and excludes fees and taxes; it is not an independent strategy test.')
- with st.expander('6. Backtesting methodology'):
-  st.markdown('Historical financial statements are assumed available 90 days after fiscal year-end. The engine uses the latest available annual observation no older than 550 days. Momentum uses 63, 126 or 252 trading-day adjusted-price changes. Historical risk uses 252 daily observations. Historical rankings use six factors rather than seven because point-in-time valuation data are unavailable.')
-  st.table(pd.DataFrame({'Historical Balanced factor':['Profitability','Earnings Quality','Growth','Financial Health','Momentum','Risk'],'Weight (%)':[25,20,15,15,15,10]}))
-  st.markdown('At the first trading day of each review period, the ranked strategy uses the previous trading day signal and executes at the current adjusted close. It selects the top N eligible stocks and allocates equally. Individual stock strategies support buy and hold, historical score thresholds, momentum thresholds and custom financial criteria (all or any). If no individual stocks qualify, the strategy holds cash without interest. Missing execution quotes can cause a review to be skipped; existing holdings are marked using the last available quote. Fees are estimated as the transaction cost rate multiplied by absolute pre-fee target allocation changes, including purchases and sales. This is an approximation rather than an exact execution model.')
-  st.caption('Historical ranking percentiles use pandas percentage ranks, which differ slightly from the current classification percentile formula. The historical engine uses a 3% annual risk-free rate for Sharpe calculations.')
- with st.expander('7. Performance measurement and benchmarks'):
-  st.latex(r'R_{total}=V_T/V_0-1')
-  st.latex(r'CAGR=(V_T/V_0)^{1/t}-1')
-  st.latex(r'Sharpe=(252\bar r-R_f)/(\sqrt{252}\,s_r)')
-  st.markdown('SPY and XLI are normalized to the same starting capital for comparison. CAGR uses elapsed calendar years. Volatility uses annualized daily return standard deviation. Turnover measures absolute traded allocation changes relative to portfolio value; both purchases and sales count. Historical strategy comparisons may include different periods of cash exposure; a common-period rebasing does not rerun historical decisions.')
- with st.expander('8. Research limitations and responsible interpretation'):
-  st.markdown("""- **Survivorship and selection bias:** the current manufacturing universe is used historically; delisted or formerly eligible firms may be absent.
-  - **Look-ahead risk:** the 90-day reporting lag is an approximation, not verified publication timestamps. Restated financial statements may contain information unavailable at the original decision date.
-  - **Overfitting:** selecting weights, thresholds or strategies after seeing results can exaggerate apparent performance. Retrospective holdout comparisons are not truly unseen future tests.
-  - **Data quality:** missing observations, inconsistent reporting conventions and estimated financial inputs can affect rankings. Historical price adjustments and stale quotes may differ from executable prices.
-  - **Trading assumptions:** adjusted-close execution, fractional holdings and approximate fees omit spreads, market impact, taxes and cash interest.
-  - **Model uncertainty:** historical covariance, returns and beta may change. A high relative score does not establish intrinsic value or guarantee positive returns.
-
-  This platform is intended for educational financial research. Historical performance does not guarantee future results.""")
+This platform is for educational research. Historical performance does not guarantee future results.""")
