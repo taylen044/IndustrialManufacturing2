@@ -85,8 +85,8 @@ elif page=='Valuation Lab':
  if pd.isna(r.Currency) or r.Currency!=r['Financial Currency']: st.warning('Trading and reporting currencies differ or are unknown. DCF disabled.'); st.stop()
  def val(k): return float(r[k]) if pd.notna(r[k]) else 0.0
  f=load('historical_financials_repaired.csv'); f=f[(f.Ticker==t)&(f.Frequency=='yearly')&(f.Statement=='Cash Flow')].sort_values('Date'); da=f['DepreciationAndAmortization'].dropna() if 'DepreciationAndAmortization' in f else pd.Series(dtype=float)
-  st.write("Enter normalized free cash flow to the firm (NOPAT + D&A − CapEx − increase in working capital).")
- st.metric("Annual NOPAT", f"{val('NOPAT') / 1e6:,.2f} million")
+st.write("Enter normalized free cash flow to the firm (NOPAT + D&A − CapEx − increase in working capital).")
+st.metric("Annual NOPAT", f"{val('NOPAT') / 1e6:,.2f} million")
  fc=st.number_input('Starting FCFF (millions)',value=0.0); debt=st.number_input('Net debt (millions)',value=(val('Total Debt')-val('Total Cash'))/1e6); shares=st.number_input('Shares outstanding (millions)',min_value=0.0,value=val('Shares Outstanding')/1e6); g=st.slider('Annual growth (%)',-20.,30.,5.); wacc=st.slider('WACC (%)',3.,25.,10.); tg=st.slider('Terminal growth (%)',-2.,5.,2.); years=st.slider('Forecast years',3,10,5)
  def dcf(g,w,tg):
   if w<=tg or shares<=0 or fc<=0:return np.nan
