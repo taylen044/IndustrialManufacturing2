@@ -31,6 +31,8 @@ d['Overall Score']=(base_scores.fillna(0).mul(base_weights).sum(axis=1)/base_den
 d['Overall Rank']=d['Overall Score'].rank(ascending=False,method='min')
 sidebar_heading('Explore the market','Navigate between screening, company research and portfolio tools.')
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
+sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
+sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique()))
 def reset_weights():
  st.session_state['strategy_preset']='Balanced'
  st.session_state['ranking_basis']='Manufacturing universe'
@@ -66,8 +68,7 @@ d['Custom Percentile']=d.groupby('Sector')['Custom Score'].transform(pct) if rel
 sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
 threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
 d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max(90,threshold),d['Custom Percentile']>=threshold],['Insufficient data','Strong long candidate','Long candidate'],default='Not a Long Candidate')
-sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
-sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique())); scope=d[d.Sector.isin(sectors)].copy()
+scope=d[d.Sector.isin(sectors)].copy()
 st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
