@@ -3,13 +3,53 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 from pathlib import Path
-st.set_page_config(page_title='Industrial Manufacturing | Long Analysis',layout='wide')
-st.markdown('''<style>.stApp{background:#f5f3ef;color:#17243b}h1,h2,h3{color:#17243b!important}section[data-testid="stSidebar"]{background:#19243b}section[data-testid="stSidebar"] label,section[data-testid="stSidebar"] p,section[data-testid="stSidebar"] h2{color:#f5f7fc!important}div[data-testid="stMetric"]{background:white;border:1px solid #e1ddd7;border-radius:12px;padding:12px}</style>''',unsafe_allow_html=True)
+import html
+import plotly.io as pio
+from plotly.graph_objects import layout
+FORGE_COLORS=['#397D8C','#C18B48','#526E91','#39816B','#9B6675','#7B8794','#A6A04F']
+pio.templates['forge']=dict(layout=dict(colorway=FORGE_COLORS,paper_bgcolor='#FFFFFF',plot_bgcolor='#FFFFFF',font=dict(color='#172B36',family='Arial, sans-serif'),xaxis=dict(gridcolor='#E5EBEF',zerolinecolor='#D5DFE4'),yaxis=dict(gridcolor='#E5EBEF',zerolinecolor='#D5DFE4')))
+pio.templates.default='plotly_white+forge'
+px.defaults.color_discrete_sequence=FORGE_COLORS
+st.set_page_config(page_title='FORGE | Industrial Equity Research',page_icon='🏭',layout='wide')
 st.markdown("""<style>
-section[data-testid="stSidebar"] .research-heading {background:#37435c;border-left:5px solid #e8ac70;border-radius:8px;padding:10px 14px;color:#fff;font-size:17px;font-weight:800;margin-top:12px;}
-section[data-testid="stSidebar"] .research-description {color:#c3cad8;font-size:14px;line-height:1.5;margin:8px 0 12px;}
-section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-weight:700!important;}
+.stApp {background:#F1F4F6;color:#172B36;}
+[data-testid="stMainBlockContainer"] {padding-top:2rem;max-width:1500px;}
+h1,h2,h3 {letter-spacing:-.025em;color:#172B36;}
+section[data-testid="stSidebar"] {background:#172B36;}
+section[data-testid="stSidebar"] .research-heading {background:#284450;border-left:4px solid #C18B48;border-radius:7px;padding:10px 12px;color:white;font-size:15px;font-weight:750;margin-top:12px;}
+section[data-testid="stSidebar"] .research-description {color:#C4D4DB;font-size:13px;line-height:1.5;margin:7px 0 12px;}
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-weight:650;}
+section[data-testid="stSidebar"] [role="radiogroup"] label {padding:5px 4px;border-radius:5px;}
+section[data-testid="stSidebar"] [role="radiogroup"] label:hover {background:#284450;}
+[data-testid="stMetric"] {background:white;border:1px solid #DCE5E9;border-top:3px solid #397D8C;border-radius:10px;padding:15px;box-shadow:0 3px 12px #172B3608;}
+[data-testid="stDataFrame"], [data-testid="stPlotlyChart"] {border:1px solid #DCE5E9;border-radius:9px;background:white;overflow:hidden;}
+.forge-brand {padding:12px 0 18px;border-bottom:1px solid #49616B;margin-bottom:12px;display:flex;align-items:center;gap:12px;color:white;}
+.forge-brand strong {font-size:29px;letter-spacing:4px;line-height:1;display:block;}
+.forge-brand small {font-size:10px;letter-spacing:1.2px;color:#C4D4DB;}
+.forge-hero {position:relative;overflow:hidden;background:linear-gradient(115deg,#172B36,#244956);border-radius:12px;padding:26px 28px;margin-bottom:14px;min-height:132px;display:flex;align-items:center;}
+.forge-hero-copy {position:relative;z-index:1;max-width:72%;}
+.forge-hero h1 {color:white!important;font-size:clamp(24px,3vw,38px);margin:5px 0;line-height:1.15;}
+.forge-hero .eyebrow {color:#E5BA80;font-size:11px;letter-spacing:2px;font-weight:700;}
+.forge-hero .subtitle {color:#D5E4E9;font-size:13px;}
+.forge-art {position:absolute;right:0;top:0;height:100%;width:42%;opacity:.65;pointer-events:none;}
+@media(max-width:650px){.forge-hero-copy{max-width:100%}.forge-art{opacity:.18}.forge-hero{padding:20px}}
 </style>""",unsafe_allow_html=True)
+LOGO='<svg width="42" height="42" viewBox="0 0 42 42" fill="none" aria-hidden="true"><path d="M4 35V16L15 22V10L26 17V6H36V35Z" stroke="#A8D1D7" stroke-width="2"/><path d="M8 31L17 26L23 28L34 16" stroke="#E5BA80" stroke-width="2.5"/><path d="M28 16H34V22" stroke="#E5BA80" stroke-width="2"/></svg>'
+ART={
+'Market Overview':'<path d="M20 135V70L70 40V135M70 70L120 40V135M120 70L170 40V135M170 70L220 40V135H20M192 55V15H210V46"/><path d="M30 120L85 91L120 100L165 60L235 22" stroke="#E5BA80" stroke-width="2"/>',
+'Stock Screener':'<path d="M25 25H235L155 85V132L105 145V85Z"/><path d="M45 45H215M70 62H190M110 100H150"/>',
+'Chart Playground':'<path d="M25 20V140H240M40 120L80 75L120 100L160 40L200 65L235 20"/><path d="M45 130V110M85 130V95M125 130V110M165 130V75M205 130V90" stroke="#E5BA80"/>',
+'Company Analysis':'<circle cx="135" cy="80" r="55"/><circle cx="135" cy="80" r="34"/><circle cx="135" cy="80" r="12"/><path d="M135 10V150M65 80H205M85 30L185 130M85 130L185 30"/>',
+'Peer Comparison':'<path d="M25 135V80H75V135ZM100 135V40H150V135ZM175 135V15H225V135Z"/><path d="M15 145H240M25 60H75M100 20H150"/>',
+'Portfolio Builder':'<circle cx="130" cy="80" r="60"/><path d="M130 20V80L185 104M130 80L80 114M130 80L175 40"/><circle cx="130" cy="80" r="8" fill="#E5BA80"/>',
+'Backtesting Lab':'<path d="M20 125H240M35 115L70 80L105 95L145 55L180 75L230 25"/><path d="M35 125V138M95 125V138M155 125V138M215 125V138"/><circle cx="145" cy="55" r="5" fill="#E5BA80"/>',
+'Methodology':'<path d="M45 20H210V140H45ZM65 45H190M65 65H190M65 85H135M65 105H135"/><circle cx="175" cy="108" r="18"/><path d="M165 108L173 116L187 98"/>'}
+ICONS=['◈','⌕','▥','▣','⇄','◉','↗','≡']
+PAGES=list(ART)
+def page_banner(page):
+ title='Industrial Manufacturing' if page=='Market Overview' else page
+ svg='<svg class="forge-art" viewBox="0 0 260 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#80B3BF" stroke-opacity=".17"/></pattern></defs><rect width="260" height="160" fill="url(#grid)"/><g fill="none" stroke="#A8D1D7" stroke-width="1.3">'+ART[page]+'</g></svg>'
+ st.markdown(f'<div class="forge-hero">{svg}<div class="forge-hero-copy"><div class="eyebrow">FORGE / EQUITY RESEARCH</div><h1>{html.escape(title)}</h1><div class="subtitle">Quantitative research · Industrial manufacturing</div></div></div>',unsafe_allow_html=True)
 def sidebar_heading(title, description):
  st.sidebar.markdown(f'<div class="research-heading">{title}</div><div class="research-description">{description}</div>',unsafe_allow_html=True)
 ROOT=Path(__file__).parent
@@ -19,7 +59,7 @@ PRESETS={'Balanced':[25,20,15,15,10,10,5],'Deep value':[50,15,15,5,10,0,5],'Grow
 @st.cache_data
 def load(name):
  d=pd.read_csv(ROOT/name,low_memory=False); return d[~d.Ticker.isin(['EXPE','COST'])].copy()
-d=load('universe_scored.csv'); d['Metric Coverage %']=d[METRICS].notna().mean(axis=1)*100; st.sidebar.title('Research terminal')
+d=load('universe_scored.csv'); d['Metric Coverage %']=d[METRICS].notna().mean(axis=1)*100; st.sidebar.markdown('<div class="forge-brand">'+LOGO+'<div><strong>FORGE</strong><small>INDUSTRIAL EQUITY RESEARCH</small></div></div>',unsafe_allow_html=True)
 # Fixed baseline: full-universe percentiles, equal metric weights within each group.
 base_scores=pd.DataFrame(index=d.index)
 for group, metrics in GROUPS.items():
@@ -30,7 +70,7 @@ base_den=base_scores.notna().mul(base_weights).sum(axis=1)
 d['Overall Score']=(base_scores.fillna(0).mul(base_weights).sum(axis=1)/base_den.replace(0,np.nan)).where(base_den>=.8*base_weights.sum())
 d['Overall Rank']=d['Overall Score'].rank(ascending=False,method='min')
 sidebar_heading('Explore the market','Navigate between screening, company research and portfolio tools.')
-page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
+page=st.sidebar.radio('Page',PAGES,format_func=lambda p: ICONS[PAGES.index(p)]+'  '+p)
 sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique()))
 sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
@@ -49,7 +89,7 @@ for key in ['strategy_preset','ranking_basis']+[name+group for name in PRESETS f
  if key in st.session_state: st.session_state[key]=st.session_state[key]
 # Render the same controls in exactly one location, before computing scores.
 PAGE_INTROS={'Market Overview': 'Explore the industrial manufacturing industry through an interactive financial lens. Discover leading investment candidates, compare manufacturing groups and investigate historical performance. **See how your investment preferences influence company rankings** by adjusting the financial factor weights in the sidebar.', 'Stock Screener': 'Discover potential investment opportunities by building your own financial ranking system. Adjust factor weights, customize individual financial metrics and filter companies based on your investment criteria. **Your rankings update as you experiment**, allowing you to identify companies that align with your investment strategy.', 'Chart Playground': 'Explore relationships between financial metrics through interactive visualizations. Select individual companies, apply financial criteria or choose stocks based on their overall or custom rankings. **Build your own charts** to identify trends, compare financial performance and investigate unusual companies.', 'Company Analysis': "Take a closer look at individual manufacturing companies. Explore historical stock prices, financial statements, profitability, valuation and financial health. **Investigate what drives each company's ranking** and identify its relative strengths and weaknesses.", 'Peer Comparison': 'Compare manufacturing companies side by side using financial ratios and factor scores. Evaluate how companies perform relative to their manufacturing groups and one another. **Identify competitive strengths and weaknesses** across multiple financial categories.', 'Portfolio Builder': 'Construct a hypothetical investment portfolio by selecting companies and adjusting their allocations. Explore historical returns, volatility, diversification and risk-adjusted performance. **Experiment with different portfolio weights** to understand how investment decisions affect overall portfolio performance.', 'Backtesting Lab': 'Investigate how quantitative investment strategies would have performed historically. Customize financial factor weights, portfolio size, rebalancing frequency and transaction costs. **Compare simulated investment performance against market benchmarks** to evaluate historical strategy performance.', 'Methodology': 'Understand the financial concepts and calculations behind the research platform. Explore how financial metrics, percentile rankings, factor weights and historical simulations are used to evaluate companies. **Understand what drives the results**, rather than relying solely on the rankings.'}
-st.title('Industrial Manufacturing' if page=='Market Overview' else page)
+page_banner(page)
 st.markdown(PAGE_INTROS[page])
 if page=='Market Overview': st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
 elif page=='Backtesting Lab': st.caption('Historical simulations are subject to data limitations and do not guarantee future performance.')
@@ -88,7 +128,7 @@ d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max
 scope=d[d.Sector.isin(sectors)].copy()
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
-def chart(fig): st.plotly_chart(fig,use_container_width=True)
+def chart(fig): st.plotly_chart(fig,use_container_width=True,theme=None)
 def choose(): return st.selectbox('Company',sorted(scope.Ticker),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]))
 def prices():
  p=load('historical_prices.csv'); p['Date']=pd.to_datetime(p.Date); return p

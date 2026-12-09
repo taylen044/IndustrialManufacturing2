@@ -11,7 +11,7 @@ def saved(name):
     d=pd.read_csv(bt.ROOT/name)
     return d.loc[:,~d.columns.str.contains('drawdown',case=False)]
 def table(d): st.dataframe(d.round(3),use_container_width=True)
-def plot(d,title): st.plotly_chart(px.line(d.rename(columns=LABELS),title=title,labels={'value':'Investment value ($)','variable':'Investment'}),use_container_width=True)
+def plot(d,title): st.plotly_chart(px.line(d.rename(columns=LABELS),title=title,labels={'value':'Investment value ($)','variable':'Investment'}),use_container_width=True,theme=None)
 def settings(p,key):
     dates=p[0].index
     preset=st.selectbox('Investment strategy',list(bt.PRESETS)+['Custom'],key=key+'preset')
@@ -48,7 +48,7 @@ def results(run,capital,key):
     st.write(f'Completed rebalances: {len(t)} | Trading costs: ${fees:,.2f} | Days fully in cash: {int((h.Cash>=h.Strategy-.01).sum())} | Missing quote days: {int((h["Missing Holding Prices"]>0).sum())}')
     with st.expander('Historical holdings, trades and skipped rebalances'):
         table(t); table(sk)
-        st.plotly_chart(px.line(co.rename(columns=LABELS).pct_change(63)*100,title='Rolling 63-trading-day return (%)'))
+        st.plotly_chart(px.line(co.rename(columns=LABELS).pct_change(63)*100,title='Rolling 63-trading-day return (%)'),theme=None)
         st.download_button('Download trades',t.to_csv(index=False),key+'_trades.csv',key=key+'trades')
     st.download_button('Download investment history',co.to_csv(),key+'_history.csv',key=key+'history')
 
@@ -149,11 +149,11 @@ def individual():
         results((h,co,tr,sk),cap,'individual')
         st.subheader('Why did the strategy trade or hold cash?')
         cash_pct=h.Cash/h.Strategy*100
-        st.plotly_chart(px.line(pd.DataFrame({'Cash (%)':cash_pct,'Invested (%)':100-cash_pct}),title='Cash and invested allocation',labels={'value':'Allocation (%)'}),use_container_width=True)
+        st.plotly_chart(px.line(pd.DataFrame({'Cash (%)':cash_pct,'Invested (%)':100-cash_pct}),title='Cash and invested allocation',labels={'value':'Allocation (%)'}),use_container_width=True,theme=None)
         if cash_pct.ge(99.999).all(): st.warning('No investment was executed. Review the decisions below for unmet thresholds, missing historical signals or missing execution quotes.')
         if not dec.empty:
             if rule in ['Financial Score Strategy','Momentum Strategy']:
-                chart=px.line(dec,x='Date',y='Signal value',color='Ticker',markers=True,title='Historical signals at review dates'); chart.add_hline(y=float(dec.Threshold.iloc[0]),line_dash='dash',annotation_text='Minimum required'); st.plotly_chart(chart,use_container_width=True)
+                chart=px.line(dec,x='Date',y='Signal value',color='Ticker',markers=True,title='Historical signals at review dates'); chart.add_hline(y=float(dec.Threshold.iloc[0]),line_dash='dash',annotation_text='Minimum required'); st.plotly_chart(chart,use_container_width=True,theme=None)
             table(dec.drop(columns=['Previously held','Signal value','Threshold']) if rule=='Financial Criteria Strategy' else dec)
             st.download_button('Download decision history',dec.to_csv(index=False),'stock_decisions.csv')
         co=run[1]; raw=p[0].reindex(co.index)[stocks]; valid=raw.columns[raw.iloc[0].notna() & raw.iloc[-1].notna()]; raw=raw[valid].ffill()
@@ -173,7 +173,7 @@ def show():
             s=s.loc['2024-07-01':]; s=s/s.iloc[0]*10000
         plot(s,'Historical strategy comparison')
         m=bt.metrics(s,10000); table(m.rename(index=LABELS))
-        st.plotly_chart(px.bar(m.reset_index(),x='index',y='Total Return (%)',labels={'index':'Strategy'},title='Total return comparison'))
+        st.plotly_chart(px.bar(m.reset_index(),x='index',y='Total Return (%)',labels={'index':'Strategy'},title='Total return comparison'),theme=None)
         st.caption('Original saved Colab experiments; strategies started investing on different dates. Rebasing compares subsequent performance but does not rerun holdings. Metrics are recalculated for the displayed period.')
         with st.expander('Original experiment statistics and investment dates'):
             table(saved('strategy_summary.csv')); table(saved('execution_check.csv'))
@@ -215,7 +215,7 @@ def show():
         if r and r[0]==research:
             st.caption('Last completed experiment; rerun after changing settings.')
             if isinstance(r[1],pd.DataFrame):
-                table(r[1]); metric=st.selectbox('Compare results by',['Total Return (%)','CAGR (%)','Volatility (%)','Sharpe Ratio','Trading costs ($)']); st.plotly_chart(px.bar(r[1],x='Scenario',y=metric))
+                table(r[1]); metric=st.selectbox('Compare results by',['Total Return (%)','CAGR (%)','Volatility (%)','Sharpe Ratio','Trading costs ($)']); st.plotly_chart(px.bar(r[1],x='Scenario',y=metric),theme=None)
             else:
                 for label,run in r[1]: st.subheader(label); results(run,r[2],label)
     with st.expander('Financial terms explained'):
