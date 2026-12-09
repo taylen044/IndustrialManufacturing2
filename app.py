@@ -5,6 +5,13 @@ import plotly.express as px
 from pathlib import Path
 st.set_page_config(page_title='Industrial Manufacturing | Long Analysis',layout='wide')
 st.markdown('''<style>.stApp{background:#f5f3ef;color:#17243b}h1,h2,h3{color:#17243b!important}section[data-testid="stSidebar"]{background:#19243b}section[data-testid="stSidebar"] label,section[data-testid="stSidebar"] p,section[data-testid="stSidebar"] h2{color:#f5f7fc!important}div[data-testid="stMetric"]{background:white;border:1px solid #e1ddd7;border-radius:12px;padding:12px}</style>''',unsafe_allow_html=True)
+st.markdown("""<style>
+section[data-testid="stSidebar"] .research-heading {background:#37435c;border-left:5px solid #e8ac70;border-radius:8px;padding:10px 14px;color:#fff;font-size:17px;font-weight:800;margin-top:12px;}
+section[data-testid="stSidebar"] .research-description {color:#c3cad8;font-size:14px;line-height:1.5;margin:8px 0 12px;}
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-weight:700!important;}
+</style>""",unsafe_allow_html=True)
+def sidebar_heading(title, description):
+ st.sidebar.markdown(f'<div class="research-heading">{title}</div><div class="research-description">{description}</div>',unsafe_allow_html=True)
 ROOT=Path(__file__).parent
 GROUPS={'Valuation':['B/M','P/E','Forward P/E','EV/EBITDA','Annual FCF Yield'],'Profitability':['GPA','ROIC','ROE','ROA','Annual Gross Margin','Operating Margin','Net Profit Margin'],'Earnings Quality':['STA','SNOA','Cash Conversion','GMgeo'],'Growth':['Annual Revenue Growth','Revenue CAGR','FCF Growth'],'Financial Health':['Altman Z','Interest Coverage','Debt/Equity','Net Debt/EBITDA'],'Momentum':['3M Return','6M Return','12M Return'],'Risk':['Volatility','Sharpe Ratio']}
 METRICS=sum(GROUPS.values(),[])
@@ -22,6 +29,7 @@ base_weights=pd.Series(dict(zip(GROUPS,PRESETS['Balanced'])))
 base_den=base_scores.notna().mul(base_weights).sum(axis=1)
 d['Overall Score']=(base_scores.fillna(0).mul(base_weights).sum(axis=1)/base_den.replace(0,np.nan)).where(base_den>=.8*base_weights.sum())
 d['Overall Rank']=d['Overall Score'].rank(ascending=False,method='min')
+sidebar_heading('Explore the market','Navigate between screening, company research and portfolio tools.')
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
 def reset_weights():
  st.session_state['strategy_preset']='Balanced'
@@ -32,8 +40,10 @@ def reset_weights():
  for group, metrics in GROUPS.items():
   st.session_state['custom'+group]=False
   for metric in metrics: st.session_state['metric'+metric]=5
+sidebar_heading('Choose your strategy','Select an investment approach and compare stocks across the universe or their manufacturing subgroup.')
 preset=st.sidebar.selectbox('Strategy',list(PRESETS),key='strategy_preset'); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup'],key='ranking_basis'); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
 weights={}; scores=pd.DataFrame(index=d.index)
+sidebar_heading('Build your own ranking','Adjust the importance of each category. Weights are normalized automatically.')
 with st.sidebar.expander('Customize factor weights',expanded=True):
  for i,(group,metrics) in enumerate(GROUPS.items()):
   weights[group]=st.slider(group,0,100,PRESETS[preset][i],5,key=preset+group)
@@ -53,8 +63,10 @@ if relative.endswith('subgroup'): d['Custom Rank']=d.groupby('Sector')['Custom S
 def pct(x):
  n=x.count(); return (x.rank()-1)/(n-1)*100 if n>1 else x.where(x.isna(),50)
 d['Custom Percentile']=d.groupby('Sector')['Custom Score'].transform(pct) if relative.endswith('subgroup') else pct(d['Custom Score'])
+sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
 threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
 d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max(90,threshold),d['Custom Percentile']>=threshold],['Insufficient data','Strong long candidate','Long candidate'],default='Not a Long Candidate')
+sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique())); scope=d[d.Sector.isin(sectors)].copy()
 st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
