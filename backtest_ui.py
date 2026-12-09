@@ -52,22 +52,41 @@ def results(run,capital,key):
         st.download_button('Download trades',t.to_csv(index=False),key+'_trades.csv',key=key+'trades')
     st.download_button('Download investment history',co.to_csv(),key+'_history.csv',key=key+'history')
 
-def selected_run(p, tickers, start, end, capital, method, freq, cost, threshold, lookback):
-    prices, benchmarks, _, signals = p
+def selected_run(p, tickers, start, end, capital, method, freq, cost, threshold, lookback, criteria=None, match="All"):
+    prices, benchmarks, financials, signals = p
     dates=prices.index[(prices.index>=pd.Timestamp(start)) & (prices.index<=pd.Timestamp(end))]
     if len(dates)<2 or not tickers: raise ValueError('Select stocks and at least two trading days.')
-    quotes=prices[tickers]; marks=quotes.ffill(); cash=float(capital); units=pd.Series(dtype=float); rows=[]; trades=[]; skipped=[]; last=None
+    quotes=prices[tickers]; marks=quotes.ffill(); cash=float(capital); units=pd.Series(dtype=float); rows=[]; trades=[]; skipped=[]; decisions=[]; last=None
     for day in dates:
         q=quotes.loc[day]; old=units*marks.loc[day].reindex(units.index); value=cash+old.sum(); missing=int(q.reindex(units.index).isna().sum())
         period=(day.year,(day.month-1)//{'Monthly':1,'Quarterly':3,'Semi-annually':6,'Annually':12}[freq])
         if (method=='Buy and Hold' and last is None) or (method!='Buy and Hold' and period!=last):
             last=period; signal=prices.index[prices.index.get_loc(day)-1]
-            if method=='Buy and Hold': eligible=tickers
-            elif method=='Financial Score Strategy':
+            eligible=[]; review=[]
+            if method=='Financial Score Strategy':
                 scores=bt.rank(signal,p,dict(zip(bt.GROUPS,bt.PRESETS['Balanced'])),{})
-                eligible=[t for t in tickers if t in scores.index and scores[t]>=threshold]
-            else:
-                scores=signals[lookback].loc[signal]; eligible=[t for t in tickers if pd.notna(scores[t]) and scores[t]>=threshold/100]
+            elif method=='Momentum Strategy': scores=signals[lookback].loc[signal]*100
+            elif method=='Financial Criteria Strategy':
+                snapshot=financials[financials['Available Date'].le(signal)&financials['Fiscal Date'].ge(signal-pd.Timedelta(days=550))].drop_duplicates('Ticker',keep='last').set_index('Ticker')
+            for t in tickers:
+                val=float('nan'); reason=''; qualifies=False
+                if method=='Buy and Hold': qualifies=True; reason='Initial purchase'
+                elif method=='Financial Criteria Strategy':
+                    checks=[]; notes=[]
+                    for metric,op,limit in criteria or []:
+                        v=snapshot[metric].get(t,float('nan'))
+                        ok=pd.notna(v) and (v>=limit if op=='>=' else v<=limit)
+                        checks.append(ok); notes.append(f'{metric}: {v:.4g} {op} {limit:g} ({"pass" if ok else "missing" if pd.isna(v) else "fail"})')
+                    qualifies=bool(checks) and (all(checks) if match=='All' else any(checks)); reason='; '.join(notes)
+                else:
+                    val=scores.get(t,float('nan')); qualifies=pd.notna(val) and val>=threshold
+                    reason='Missing historical signal' if pd.isna(val) else f'{val:.2f} vs minimum {threshold:g}'
+                if qualifies: eligible.append(t)
+                review.append({'Date':day,'Ticker':t,'Signal value':val,'Threshold':threshold,'Qualified':qualifies,'Reason':reason,'Previously held':t in units.index})
+            blocked=bool(missing or q.reindex(eligible).isna().any())
+            for item in review:
+                item['Decision']='Skipped (missing quote)' if blocked else ('Hold / rebalance' if item['Previously held'] else 'Buy') if item['Qualified'] else ('Sell' if item['Previously held'] else 'Stay in cash / not held')
+                decisions.append(item)
             if missing or q.reindex(eligible).isna().any():
                 skipped.append({'Date':day,'Reason':'Missing execution quote'})
             else:
@@ -82,7 +101,7 @@ def selected_run(p, tickers, start, end, capital, method, freq, cost, threshold,
     for k in ['SPY','XLI']:
         if pd.isna(co[k].iloc[0]) or co[k].iloc[0]<=0: raise ValueError('Benchmark starting price unavailable.')
         co[k]=co[k]/co[k].iloc[0]*capital
-    return h,co,pd.DataFrame(trades),pd.DataFrame(skipped)
+    return h,co,pd.DataFrame(trades),pd.DataFrame(skipped),pd.DataFrame(decisions)
 
 def individual():
     p=prepared(); dates=p[0].index
@@ -90,15 +109,25 @@ def individual():
     st.subheader('Test selected companies')
     st.write('Choose one or more stocks and test a historical investment rule. Qualifying stocks receive equal allocations at each decision; if none qualify, the strategy holds cash.')
     tickers=st.multiselect('Companies',list(p[0].columns),format_func=lambda t:f'{t} — {names.get(t,t)}')
-    method=st.radio('Investment rule',['Buy and Hold','Financial Score Strategy','Momentum Strategy'])
+    method=st.radio('Investment rule',['Buy and Hold','Financial Score Strategy','Financial Criteria Strategy','Momentum Strategy'])
     a,b=st.columns(2)
     start=a.date_input('Starting date',max(dates[1],pd.Timestamp('2023-01-03')).date(),min_value=dates[1].date(),max_value=dates[-1].date(),key='indstart')
     end=b.date_input('Ending date',dates[-1].date(),min_value=dates[1].date(),max_value=dates[-1].date(),key='indend')
     capital=a.number_input('Starting investment ($)',100.,1e9,10000.,step=1000.,key='indcapital'); cost=b.number_input('Transaction cost (%)',0.,5.,.1,step=.05,key='indcost')/100
-    freq='Quarterly'; threshold=0.; lookback='6M Return'
+    freq='Quarterly'; threshold=0.; lookback='6M Return'; criteria=[]; match='All'
     if method!='Buy and Hold': freq=st.selectbox('Review frequency',['Monthly','Quarterly','Semi-annually','Annually'],index=1,key='indfreq')
     if method=='Financial Score Strategy':
         threshold=st.slider('Minimum historical Balanced score (out of 100)',0,100,60,key='indscore'); st.caption('Scores are calculated against the full eligible historical universe, not just selected stocks. This is a score threshold, not a percentile threshold. Historical valuation is excluded.')
+    elif method=='Financial Criteria Strategy':
+        st.caption('Enter ratios as decimals (15% = 0.15). Missing data never passes a criterion. Only financial statements estimated available at the signal date are used.')
+        metrics=[m for g,ms in bt.GROUPS.items() if g not in ['Momentum','Risk'] for m in ms]
+        count=st.slider('Number of financial criteria',1,6,2)
+        match=st.radio('Require stocks to meet',['All','Any'],horizontal=True)
+        defaults={'GPA':.2,'STA':0.,'ROE':.15,'Revenue Growth':.05}
+        for i in range(count):
+            c1,c2,c3=st.columns(3); m=c1.selectbox('Financial metric',metrics,index=metrics.index(['GPA','STA','ROE','Revenue Growth','ROA','SNOA'][i]),key=f'crit_m{i}')
+            op=c2.selectbox('Condition',['>=','<='],index=int(m in ['STA','SNOA','Debt/Equity','Net Debt/EBITDA']),key=f'crit_op{i}_{m}')
+            limit=c3.number_input('Threshold',value=float(defaults.get(m,0)),format='%.4f',step=.01,key=f'crit_v{i}_{m}'); criteria.append((m,op,limit))
     elif method=='Momentum Strategy':
         lookback=st.selectbox('Historical return period',['3M Return','6M Return','12M Return'],index=1); threshold=st.number_input('Minimum historical return (%)',-100.,500.,0.,step=5.); st.caption('Uses the previous trading day’s trailing return to decide whether to hold each stock.')
     else: st.caption('Purchases once at the start, with no subsequent rebalancing. Missing initial quotes prevent the purchase.')
@@ -107,11 +136,26 @@ def individual():
         st.session_state.pop('ind_result',None)
         try:
             with st.spinner('Testing selected stocks...'):
-                run=selected_run(p,tickers,start,end,capital,method,freq,cost,threshold,lookback)
-                st.session_state['ind_result']=(run,capital,method,tickers)
+                run=selected_run(p,tickers,start,end,capital,method,freq,cost,threshold,lookback,criteria,match)
+                baseline=selected_run(p,tickers,start,end,capital,'Buy and Hold',freq,cost,0,lookback)
+                if baseline[2].empty: baseline=None
+                st.session_state['ind_result']=(run,capital,method,tickers,baseline)
         except ValueError as e: st.error(str(e))
-    if 'ind_result' in st.session_state:
-        run,cap,rule,stocks=st.session_state['ind_result']; st.caption('Last completed run: '+rule+' — '+', '.join(stocks)); results(run,cap,'individual')
+    if 'ind_result' in st.session_state and len(st.session_state['ind_result'])==5:
+        run,cap,rule,stocks,baseline=st.session_state['ind_result']; st.caption('Last completed run: '+rule+' — '+', '.join(stocks))
+        h,co,tr,sk,dec=run; co=co.copy()
+        if baseline is not None: co['Selected stocks — Buy and Hold']=baseline[1]['Strategy']
+        else: st.warning('Buy-and-hold comparison unavailable: missing initial execution quotes.')
+        results((h,co,tr,sk),cap,'individual')
+        st.subheader('Why did the strategy trade or hold cash?')
+        cash_pct=h.Cash/h.Strategy*100
+        st.plotly_chart(px.line(pd.DataFrame({'Cash (%)':cash_pct,'Invested (%)':100-cash_pct}),title='Cash and invested allocation',labels={'value':'Allocation (%)'}),use_container_width=True)
+        if cash_pct.ge(99.999).all(): st.warning('No investment was executed. Review the decisions below for unmet thresholds, missing historical signals or missing execution quotes.')
+        if not dec.empty:
+            if rule in ['Financial Score Strategy','Momentum Strategy']:
+                chart=px.line(dec,x='Date',y='Signal value',color='Ticker',markers=True,title='Historical signals at review dates'); chart.add_hline(y=float(dec.Threshold.iloc[0]),line_dash='dash',annotation_text='Minimum required'); st.plotly_chart(chart,use_container_width=True)
+            table(dec.drop(columns=['Previously held','Signal value','Threshold']) if rule=='Financial Criteria Strategy' else dec)
+            st.download_button('Download decision history',dec.to_csv(index=False),'stock_decisions.csv')
         co=run[1]; raw=p[0].reindex(co.index)[stocks]; valid=raw.columns[raw.iloc[0].notna() & raw.iloc[-1].notna()]; raw=raw[valid].ffill()
         if len(valid):
             st.subheader('Individual stock buy-and-hold comparison'); st.caption('Each line starts with the same investment, independently of the strategy, before trading fees. Stocks missing starting or ending quotes are omitted; intermediate missing quotes are carried forward.'); plot(raw/raw.iloc[0]*cap,'Selected stocks individually'); table(bt.metrics(raw/raw.iloc[0]*cap,cap))
