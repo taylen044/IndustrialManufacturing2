@@ -52,10 +52,74 @@ def results(run,capital,key):
         st.download_button('Download trades',t.to_csv(index=False),key+'_trades.csv',key=key+'trades')
     st.download_button('Download investment history',co.to_csv(),key+'_history.csv',key=key+'history')
 
+def selected_run(p, tickers, start, end, capital, method, freq, cost, threshold, lookback):
+    prices, benchmarks, _, signals = p
+    dates=prices.index[(prices.index>=pd.Timestamp(start)) & (prices.index<=pd.Timestamp(end))]
+    if len(dates)<2 or not tickers: raise ValueError('Select stocks and at least two trading days.')
+    quotes=prices[tickers]; marks=quotes.ffill(); cash=float(capital); units=pd.Series(dtype=float); rows=[]; trades=[]; skipped=[]; last=None
+    for day in dates:
+        q=quotes.loc[day]; old=units*marks.loc[day].reindex(units.index); value=cash+old.sum(); missing=int(q.reindex(units.index).isna().sum())
+        period=(day.year,(day.month-1)//{'Monthly':1,'Quarterly':3,'Semi-annually':6,'Annually':12}[freq])
+        if (method=='Buy and Hold' and last is None) or (method!='Buy and Hold' and period!=last):
+            last=period; signal=prices.index[prices.index.get_loc(day)-1]
+            if method=='Buy and Hold': eligible=tickers
+            elif method=='Financial Score Strategy':
+                scores=bt.rank(signal,p,dict(zip(bt.GROUPS,bt.PRESETS['Balanced'])),{})
+                eligible=[t for t in tickers if t in scores.index and scores[t]>=threshold]
+            else:
+                scores=signals[lookback].loc[signal]; eligible=[t for t in tickers if pd.notna(scores[t]) and scores[t]>=threshold/100]
+            if missing or q.reindex(eligible).isna().any():
+                skipped.append({'Date':day,'Reason':'Missing execution quote'})
+            else:
+                idx=units.index.union(pd.Index(eligible)); current=old.reindex(idx,fill_value=0.); target=pd.Series(0.,index=idx)
+                if eligible: target.loc[eligible]=value/len(eligible)
+                fee=float((target-current).abs().sum()*cost)
+                if eligible: target.loc[eligible]=(value-fee)/len(eligible)
+                units=target.loc[eligible]/q.loc[eligible]; cash=0. if eligible else value-fee; value-=fee
+                trades.append({'Date':day,'Signal Date':signal if method!='Buy and Hold' else pd.NaT,'Holdings':', '.join(eligible) or 'Cash','Transaction Cost':fee,'Turnover':float((target-current).abs().sum()/max(value,1))})
+        rows.append({'Date':day,'Strategy':value,'Cash':cash,'Missing Holding Prices':missing})
+    h=pd.DataFrame(rows).set_index('Date'); co=h[['Strategy']].join(benchmarks.reindex(dates))
+    for k in ['SPY','XLI']:
+        if pd.isna(co[k].iloc[0]) or co[k].iloc[0]<=0: raise ValueError('Benchmark starting price unavailable.')
+        co[k]=co[k]/co[k].iloc[0]*capital
+    return h,co,pd.DataFrame(trades),pd.DataFrame(skipped)
+
+def individual():
+    p=prepared(); dates=p[0].index
+    names=pd.read_csv(bt.ROOT/'universe_scored.csv',usecols=['Ticker','Company']).drop_duplicates('Ticker').set_index('Ticker').Company.to_dict()
+    st.subheader('Test selected companies')
+    st.write('Choose one or more stocks and test a historical investment rule. Qualifying stocks receive equal allocations at each decision; if none qualify, the strategy holds cash.')
+    tickers=st.multiselect('Companies',list(p[0].columns),format_func=lambda t:f'{t} — {names.get(t,t)}')
+    method=st.radio('Investment rule',['Buy and Hold','Financial Score Strategy','Momentum Strategy'])
+    a,b=st.columns(2)
+    start=a.date_input('Starting date',max(dates[1],pd.Timestamp('2023-01-03')).date(),min_value=dates[1].date(),max_value=dates[-1].date(),key='indstart')
+    end=b.date_input('Ending date',dates[-1].date(),min_value=dates[1].date(),max_value=dates[-1].date(),key='indend')
+    capital=a.number_input('Starting investment ($)',100.,1e9,10000.,step=1000.,key='indcapital'); cost=b.number_input('Transaction cost (%)',0.,5.,.1,step=.05,key='indcost')/100
+    freq='Quarterly'; threshold=0.; lookback='6M Return'
+    if method!='Buy and Hold': freq=st.selectbox('Review frequency',['Monthly','Quarterly','Semi-annually','Annually'],index=1,key='indfreq')
+    if method=='Financial Score Strategy':
+        threshold=st.slider('Minimum historical Balanced score (out of 100)',0,100,60,key='indscore'); st.caption('Scores are calculated against the full eligible historical universe, not just selected stocks. This is a score threshold, not a percentile threshold. Historical valuation is excluded.')
+    elif method=='Momentum Strategy':
+        lookback=st.selectbox('Historical return period',['3M Return','6M Return','12M Return'],index=1); threshold=st.number_input('Minimum historical return (%)',-100.,500.,0.,step=5.); st.caption('Uses the previous trading day’s trailing return to decide whether to hold each stock.')
+    else: st.caption('Purchases once at the start, with no subsequent rebalancing. Missing initial quotes prevent the purchase.')
+    st.info('Signals use the previous trading day; trades execute at the next decision-day adjusted close. Cash earns no interest. Fees are approximate; missing execution quotes cause the entire trade to be skipped.')
+    if st.button('Run selected-stock backtest',type='primary'):
+        st.session_state.pop('ind_result',None)
+        try:
+            with st.spinner('Testing selected stocks...'):
+                run=selected_run(p,tickers,start,end,capital,method,freq,cost,threshold,lookback)
+                st.session_state['ind_result']=(run,capital,method,tickers)
+        except ValueError as e: st.error(str(e))
+    if 'ind_result' in st.session_state:
+        run,cap,rule,stocks=st.session_state['ind_result']; st.caption('Last completed run: '+rule+' — '+', '.join(stocks)); results(run,cap,'individual')
+        co=run[1]; raw=p[0].reindex(co.index)[stocks]; valid=raw.columns[raw.iloc[0].notna() & raw.iloc[-1].notna()]; raw=raw[valid].ffill()
+        if len(valid):
+            st.subheader('Individual stock buy-and-hold comparison'); st.caption('Each line starts with the same investment, independently of the strategy, before trading fees. Stocks missing starting or ending quotes are omitted; intermediate missing quotes are carried forward.'); plot(raw/raw.iloc[0]*cap,'Selected stocks individually'); table(bt.metrics(raw/raw.iloc[0]*cap,cap))
+
 def show():
     st.markdown('**How backtesting works:** Rank stocks using information estimated to be available at each historical decision date, buy the leading eligible stocks, and repeat at each rebalance. Compare the resulting investment with two benchmarks.')
     st.caption('SPY tracks the S&P 500 (broad US market). XLI tracks the industrial sector of the S&P 500. The historical model uses USD-listed stocks and is independent of the current screener settings.')
-    mode=st.radio('Research section',['Run Your Own Backtest','Compare Strategies','Advanced Research'],horizontal=True)
+    mode=st.radio('Research section',['Run Your Own Backtest','Compare Strategies','Individual Stock Backtesting','Advanced Research'],horizontal=True)
     if mode=='Compare Strategies':
         st.subheader('Compare six investment approaches')
         table(pd.DataFrame(list(DESCRIPTIONS.items()),columns=['Strategy','What it prioritizes']))
@@ -78,6 +142,8 @@ def show():
             except ValueError as e: st.error(str(e))
         if 'own_result' in st.session_state:
             st.subheader('2. Understand your results'); st.caption('Last completed simulation. Run again after changing settings.'); results(*st.session_state['own_result'],'own')
+    elif mode=='Individual Stock Backtesting':
+        individual()
     else:
         research=st.selectbox('Research question',['Diversification','Rebalancing frequency','Transaction costs','Separate evaluation period'])
         if research=='Diversification': st.write('Does holding more stocks reduce volatility?'); table(saved('diversification_summary.csv'))
