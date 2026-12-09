@@ -294,14 +294,87 @@ elif page=='Peer Comparison':
  display=st.multiselect('Table metrics',METRICS,default=METRICS); st.dataframe(rows[['Ticker','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank']+display],hide_index=True)
 
 elif page=='Portfolio Builder':
- ts=st.multiselect('Portfolio stocks',sorted(scope.Ticker),default=scope[scope.Currency.eq('USD')].sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); rf=st.slider('Risk-free rate (%)',0.,10.,3.)/100
- if ts:
-  if d[d.Ticker.isin(ts)].Currency.nunique()!=1 or d[d.Ticker.isin(ts)].Currency.isna().any(): st.warning('Choose stocks with the same trading currency.'); st.stop()
-  w=np.array([st.number_input(t+' allocation',0.,100.,100./len(ts)) for t in ts]);
-  if w.sum()==0: st.stop()
-  w=w/w.sum(); p=prices(); p=p[p.Ticker.isin(ts)].pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index().reindex(columns=ts).dropna(); years=st.slider('History (years)',1,5,3); p=p[p.index>=p.index.max()-pd.DateOffset(years=years)]; returns=p.pct_change().dropna(); pr=returns.dot(w)
-  if len(pr)<2: st.warning('Insufficient common history.'); st.stop()
-  wealth=(1+pr).cumprod(); vol=pr.std()*np.sqrt(252); a,b,c=st.columns(3); a.metric('Annualized return',f'{wealth.iloc[-1]**(252/len(pr))-1:.2%}'); b.metric('Volatility',f'{vol:.2%}'); c.metric('Sharpe',f'{(pr.mean()-((1+rf)**(1/252)-1))*252/vol:.2f}' if vol else 'N/A'); chart(px.line(wealth*100,title='Hypothetical daily rebalanced portfolio (starts near 100)')); chart(px.pie(names=ts,values=w)); chart(px.imshow(returns.corr(),text_auto='.2f',zmin=-1,zmax=1)); st.caption('Retrospective illustration using current selections; daily rebalancing, no fees or taxes. Not a historical strategy backtest.')
+ from scipy.optimize import minimize
+ st.subheader('1. Select your investments')
+ eligible=scope[scope.Currency.eq('USD')].copy()
+ st.caption('USD-listed stocks only, so returns can be compared with SPY and XLI without currency conversion.')
+ if eligible.empty: st.info('Select a manufacturing group containing USD-listed stocks.'); st.stop()
+ selection=st.radio('Stock selection',['Manual','By ranking or financial metric'],horizontal=True)
+ if selection=='Manual':
+  ts=st.multiselect('Portfolio stocks',sorted(eligible.Ticker),default=eligible.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist(),format_func=lambda t:t+' — '+str(eligible.set_index('Ticker').loc[t,'Company']))
+ else:
+  metric=st.selectbox('Selection metric',['Custom Rank','Overall Rank','Custom Score','Overall Score']+METRICS)
+  direction=st.radio('Selection order',['Lowest values','Highest values'],index=0 if metric.endswith('Rank') else 1,horizontal=True)
+  count=st.number_input('Number of stocks',1,len(eligible),min(10,len(eligible)))
+  ts=eligible.dropna(subset=[metric]).sort_values(metric,ascending=direction=='Lowest values').Ticker.head(count).tolist()
+ if not ts: st.info('Select at least one stock.'); st.stop()
+ st.subheader('2. Investment assumptions')
+ a,b,c=st.columns(3); capital=a.number_input('Initial investment ($)',100.,1e9,10000.,step=1000.); years=b.slider('History (years)',1,5,3); rf=c.number_input('Annual risk-free rate (%)',0.,20.,3.)/100
+ market=st.number_input('Expected annual market return (%)',-20.,50.,8.)/100
+ method=st.selectbox('Allocation method',['Equal weighting','Manual weighting','Score weighting','Minimum variance','Maximum Sharpe'])
+ rebalance=st.selectbox('Rebalancing',['Buy and hold','Monthly','Quarterly','Annually','Daily'])
+ p=prices(); p=p[p.Ticker.isin(ts)].pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index().reindex(columns=ts)
+ bench=pd.read_csv(ROOT/'benchmark_prices.csv',parse_dates=['Date']).pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index()[['SPY','XLI']]
+ p=p.join(bench,how='inner'); p=p.loc[p.index>=p.index.max()-pd.DateOffset(years=years)].where(lambda x:x>0).dropna()
+ if len(p)<30: st.warning('Insufficient common price history. Choose fewer stocks or a longer period.'); st.stop()
+ ret=p.pct_change().dropna(); r=ret[ts]; mu=r.mean().to_numpy()*252; cov=r.cov().to_numpy()*252; n=len(ts); equal=np.ones(n)/n
+ def risk(w): return float(np.sqrt(max(w@cov@w,0)))
+ def sharpe(w): return (float(w@mu)-rf)/max(risk(w),1e-12)
+ def optimize(fun,extra=()):
+  if n==1: return equal.copy()
+  res=minimize(fun,equal,method='SLSQP',bounds=[(0.,1.)]*n,constraints=[{'type':'eq','fun':lambda w:w.sum()-1},*extra],options={'maxiter':300,'ftol':1e-10})
+  if not res.success or not np.isfinite(res.x).all() or abs(res.x.sum()-1)>1e-5 or any(abs(con['fun'](res.x))>1e-5 for con in extra): return None
+  w=np.clip(res.x,0,1); return w/w.sum()
+ minimum=optimize(lambda w:float(w@cov@w)); maximum=optimize(lambda w:-sharpe(w))
+ if method=='Manual weighting':
+  inputs=st.columns(min(n,4)); w=np.array([inputs[i%len(inputs)].number_input(t+' weight',0.,100.,100./n,key='pb_weight_'+t) for i,t in enumerate(ts)])
+ elif method=='Score weighting':
+  score=st.radio('Weight using',['Custom Score','Overall Score'],horizontal=True); w=eligible.set_index('Ticker').loc[ts,score].fillna(0).clip(lower=0).to_numpy()
+ elif method=='Minimum variance': w=minimum
+ elif method=='Maximum Sharpe': w=maximum
+ else: w=equal.copy()
+ if w is None: st.error('Optimization did not converge. Try another allocation method.'); st.stop()
+ if w.sum()<=0: st.warning('Choose positive allocation weights.'); st.stop()
+ w=w/w.sum()
+ st.caption(f'Common price history: {p.index[0].date()} to {p.index[-1].date()} ({len(r)} daily returns). Long-only, fully invested; no leverage.')
+ beta=r.apply(lambda x:x.cov(ret.SPY)/ret.SPY.var()) if ret.SPY.var()>0 else pd.Series(np.nan,index=ts)
+ capm=rf+beta*(market-rf)
+ alloc=pd.DataFrame({'Ticker':ts,'Weight (%)':w*100,'Initial allocation ($)':w*capital,'Historical annual mean (%)':mu*100,'Beta vs SPY':beta.to_numpy(),'CAPM expected return (%)':capm.to_numpy()*100})
+ st.subheader('3. Portfolio allocation'); st.dataframe(alloc.round(3),hide_index=True); chart(px.pie(alloc,names='Ticker',values='Weight (%)',title='Target allocations'))
+ units=capital*w/p[ts].iloc[0].to_numpy(); values=[capital]; last=p.index[0]
+ def period(day): return (day.year,day.month) if rebalance=='Monthly' else (day.year,(day.month-1)//3) if rebalance=='Quarterly' else day.year if rebalance=='Annually' else day
+ for day,row in p[ts].iloc[1:].iterrows():
+  quote=row.to_numpy(); value=float(units@quote); values.append(value)
+  if rebalance!='Buy and hold' and period(day)!=period(last): units=value*w/quote
+  last=day
+ comp=p[['SPY','XLI']].div(p[['SPY','XLI']].iloc[0])*capital; comp.insert(0,'Portfolio',values)
+ st.subheader('4. Historical performance'); chart(px.line(comp,labels={'value':'Investment value ($)','variable':'Investment'},title='Portfolio versus benchmarks'))
+ stats=[]; elapsed=(p.index[-1]-p.index[0]).days/365.25
+ for name,s in comp.items():
+  dr=s.pct_change().dropna(); vol=dr.std()*np.sqrt(252); stats.append({'Investment':name,'Final value ($)':s.iloc[-1],'Total return (%)':100*(s.iloc[-1]/capital-1),'CAGR (%)':100*((s.iloc[-1]/capital)**(1/elapsed)-1),'Volatility (%)':100*vol,'Sharpe Ratio':(dr.mean()*252-rf)/vol if vol else np.nan})
+ perf=pd.DataFrame(stats); st.dataframe(perf.round(3),hide_index=True)
+ st.caption('Retrospective performance of today’s selected stocks and allocations; no fees or taxes. Optimized weights use the same historical sample, so this is not an out-of-sample strategy test.')
+ st.subheader('5. Portfolio theory and diversification')
+ a,b,c,e=st.columns(4); a.metric('Historical annual mean',f'{w@mu:.2%}'); b.metric('Estimated volatility',f'{risk(w):.2%}'); c.metric('Portfolio beta',f'{w@beta.to_numpy():.2f}'); e.metric('CAPM expected return',f'{w@capm.to_numpy():.2%}')
+ st.markdown('Portfolio expected return is the weighted average of individual expected returns. Portfolio variance uses weights and the covariance matrix. CAPM uses the selected risk-free rate, market return and historical beta relative to SPY.')
+ st.write(f'Weighted average individual volatility: {w@np.sqrt(np.maximum(np.diag(cov),0)):.2%} · Portfolio volatility: {risk(w):.2%}')
+ chart(px.imshow(r.corr(),text_auto='.2f',zmin=-1,zmax=1,title='Stock return correlations'))
+ st.subheader('6. Efficient frontier')
+ if n<2 or minimum is None: st.info('Select at least two stocks with a solvable covariance model to display the frontier.')
+ else:
+  import plotly.graph_objects as go
+  rng=np.random.default_rng(42); samples=rng.dirichlet(np.ones(n),size=1500); vols=np.sqrt(np.maximum(np.einsum('ij,jk,ik->i',samples,cov,samples),0)); means=samples@mu
+  fig=go.Figure(go.Scatter(x=vols*100,y=means*100,mode='markers',name='Sample portfolios',marker={'size':4,'opacity':.35}))
+  frontier=[]
+  for target in np.linspace(float(minimum@mu),float(mu.max()),30):
+   fw=optimize(lambda x:float(x@cov@x),[{'type':'eq','fun':lambda x,t=target:float(x@mu-t)}])
+   if fw is not None: frontier.append((risk(fw)*100,float(fw@mu)*100))
+  if frontier: fig.add_scatter(x=[x[0] for x in frontier],y=[x[1] for x in frontier],mode='lines',name='Efficient frontier')
+  for label,ww in [('Your portfolio',w),('Minimum variance',minimum),('Maximum Sharpe',maximum)]:
+   if ww is not None: fig.add_scatter(x=[risk(ww)*100],y=[float(ww@mu)*100],mode='markers',name=label,marker={'size':12})
+  fig.update_layout(xaxis_title='Estimated annual volatility (%)',yaxis_title='Historical annual mean return (%)'); chart(fig)
+ st.caption('The frontier uses historical arithmetic mean returns and annualized covariance, not CAPM forecasts. Optimization is numerical and sensitive to the selected sample; maximum Sharpe is a numerical estimate.')
+ st.download_button('Download portfolio allocations',alloc.to_csv(index=False),'portfolio_allocations.csv'); st.download_button('Download historical performance',comp.to_csv(),'portfolio_performance.csv')
 elif page=='Backtesting Lab':
  from backtest_ui import show
  show()
