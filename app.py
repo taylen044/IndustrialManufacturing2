@@ -64,10 +64,33 @@ def choose(): return st.selectbox('Company',sorted(scope.Ticker),format_func=lam
 def prices():
  p=load('historical_prices.csv'); p['Date']=pd.to_datetime(p.Date); return p
 if page=='Market Overview':
- a,b,c,e=st.columns(4); a.metric('Companies',len(scope)); b.metric('Financial metrics',len(METRICS)); c.metric('Long candidates',scope.Signal.str.contains('candidate').sum()); e.metric('Highest score',f'{scope["Custom Score"].max():.2f}')
- chart(px.scatter(scope,x='Annual FCF Yield',y='ROIC',color='Sector',hover_name='Ticker',hover_data=['Custom Score'],title='Value versus capital efficiency'))
- st.subheader('Leading candidates'); sort_by=st.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1); st.dataframe(scope.sort_values(sort_by,ascending=True)[cols].head(20),hide_index=True)
- chart(px.box(scope,x='Sector',y='Custom Score',color='Sector',title='Score distribution by manufacturing group'))
+ options=METRICS+['Overall Score','Overall Rank','Custom Score','Custom Rank']
+ with st.expander('Customize Market Overview',expanded=True):
+  a,b,c=st.columns(3)
+  q=a.text_input('Search ticker or company',key='overview_search')
+  sig=b.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique()),key='overview_signals')
+  coverage=c.slider('Minimum metric coverage (%)',0,100,0,key='overview_coverage')
+  groups=st.multiselect('Manufacturing groups on overview',sorted(scope.Sector.unique()),default=sorted(scope.Sector.unique()),key='overview_groups')
+  a,b,c=st.columns(3)
+  x=a.selectbox('Scatter X metric',options,index=options.index('Annual FCF Yield'),key='overview_x')
+  y=b.selectbox('Scatter Y metric',options,index=options.index('ROIC'),key='overview_y')
+  distribution=c.selectbox('Score distribution',['Overall Score','Custom Score'],index=1,key='overview_distribution')
+  a,b=st.columns(2)
+  sort_by=a.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1,key='overview_rank')
+  n=b.slider('Companies to display',5,max(5,len(d)),20,key='overview_count')
+  extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E'],key='overview_metrics')
+  for m in st.multiselect('Financial filters',METRICS,key='overview_filters'):
+   lo,hi=d[m].min(),d[m].max()
+   if pd.notna(lo) and pd.notna(hi) and hi>lo:
+    low,high=st.slider(m,float(lo),float(hi),(float(lo),float(hi)),key='overview_filter_'+m)
+    scope=scope[scope[m].between(low,high)]
+ view=scope[(scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False))&scope.Signal.isin(sig)&scope.Sector.isin(groups)&(scope['Metric Coverage %']>=coverage)].copy()
+ a,b,c,e=st.columns(4); a.metric('Companies',len(view)); b.metric('Financial metrics',len(METRICS)); c.metric('Long candidates',view.Signal.isin(['Long candidate','Strong long candidate']).sum()); e.metric('Highest score',f'{view["Custom Score"].max():.2f}' if view['Custom Score'].notna().any() else 'N/A')
+ if view.empty: st.warning('No companies match the selected filters.')
+ else:
+  chart(px.scatter(view,x=x,y=y,color='Sector',hover_name='Ticker',hover_data=['Overall Score','Custom Score'],title=f'{x} versus {y}'))
+  st.subheader('Leading candidates'); out=view.sort_values(sort_by,ascending=True)[cols+extra].head(n); st.dataframe(out,hide_index=True); st.download_button('Export overview',out.to_csv(index=False),'market_overview.csv')
+  chart(px.box(view,x='Sector',y=distribution,color='Sector',title='Score distribution by manufacturing group'))
 elif page=='Stock Screener':
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
  sig=st.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique())); s=s[s.Signal.isin(sig)]
