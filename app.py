@@ -84,13 +84,9 @@ if page=='Market Overview':
   sig=b.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique()),key='overview_signals')
   coverage=c.slider('Minimum metric coverage (%)',0,100,0,key='overview_coverage')
   groups=st.multiselect('Manufacturing groups on overview',sorted(scope.Sector.unique()),default=sorted(scope.Sector.unique()),key='overview_groups')
-  a,b,c=st.columns(3)
-  x=a.selectbox('Scatter X metric',options,index=options.index('Annual FCF Yield'),key='overview_x')
-  y=b.selectbox('Scatter Y metric',options,index=options.index('ROIC'),key='overview_y')
-  distribution=c.selectbox('Score distribution',['Overall Score','Custom Score'],index=1,key='overview_distribution')
   a,b=st.columns(2)
   sort_by=a.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1,key='overview_rank')
-  n=b.slider('Companies to display',5,max(5,len(d)),20,key='overview_count')
+  n=b.slider('Companies to display',1,max(2,len(d)),min(20,len(d)),key='overview_count')
   extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E'],key='overview_metrics')
   for m in st.multiselect('Financial filters',METRICS,key='overview_filters'):
    lo,hi=d[m].min(),d[m].max()
@@ -101,9 +97,33 @@ if page=='Market Overview':
  a,b,c,e=st.columns(4); a.metric('Companies',len(view)); b.metric('Financial metrics',len(METRICS)); c.metric('Long candidates',view.Signal.isin(['Long candidate','Strong long candidate']).sum()); e.metric('Highest score',f'{view["Custom Score"].max():.2f}' if view['Custom Score'].notna().any() else 'N/A')
  if view.empty: st.warning('No companies match the selected filters.')
  else:
-  chart(px.scatter(view,x=x,y=y,color='Sector',hover_name='Ticker',hover_data=['Overall Score','Custom Score'],title=f'{x} versus {y}'))
-  st.subheader('Leading candidates'); out=view.sort_values(sort_by,ascending=True)[cols+extra].head(n); st.dataframe(out,hide_index=True); st.download_button('Export overview',out.to_csv(index=False),'market_overview.csv')
-  chart(px.box(view,x='Sector',y=distribution,color='Sector',title='Score distribution by manufacturing group'))
+  ranked=view.sort_values([sort_by,sort_by.replace('Rank','Score'),'Ticker'],ascending=[True,False,True],na_position='last').head(n).copy()
+  st.subheader('Leading candidates')
+  st.caption(f'Showing {len(ranked)} of {len(view)} matching companies, ordered by {sort_by}.')
+  out=ranked[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export overview',out.to_csv(index=False),'market_overview.csv')
+  st.subheader('Visual analysis')
+  mode=st.radio('Chart type',['Ranking bar chart','Scatter chart','Score distribution'],horizontal=True,key='overview_chart_type')
+  score=sort_by.replace('Rank','Score')
+  if mode=='Ranking bar chart':
+   metric=st.selectbox('Chart metric',[score]+[m for m in options if m!=score],key='overview_bar_metric')
+   plotted=ranked.dropna(subset=[metric])
+   if not plotted.empty:
+    fig=px.bar(plotted,x=metric,y='Ticker',color='Sector',orientation='h',hover_name='Company',hover_data=['Overall Score','Custom Score'],title=f'{metric} — selected companies',height=max(400,28*len(plotted)+100))
+    fig.update_yaxes(categoryorder='array',categoryarray=plotted.Ticker.tolist()[::-1])
+    if metric in ['Overall Score','Custom Score']: fig.update_xaxes(range=[0,100])
+    chart(fig)
+  elif mode=='Scatter chart':
+   a,b=st.columns(2)
+   x=a.selectbox('Scatter X metric',options,index=options.index('Annual FCF Yield'),key='overview_x')
+   y=b.selectbox('Scatter Y metric',options,index=options.index('ROIC'),key='overview_y')
+   plotted=ranked.dropna(subset=list(dict.fromkeys([x,y])))
+   if not plotted.empty: chart(px.scatter(plotted,x=x,y=y,color='Sector',hover_name='Ticker',hover_data=['Overall Score','Custom Score'],title=f'{x} versus {y}'))
+  else:
+   distribution=st.selectbox('Score distribution',['Overall Score','Custom Score'],index=1,key='overview_distribution')
+   plotted=ranked.dropna(subset=[distribution])
+   if not plotted.empty: chart(px.box(plotted,x='Sector',y=distribution,color='Sector',points='all',hover_name='Ticker',title='Score distribution by manufacturing group'))
+  if plotted.empty: st.warning('No selected companies have data for the chosen chart metrics.')
+  elif len(plotted)<len(ranked): st.caption(f'Chart shows {len(plotted)} of {len(ranked)} selected companies because some metric values are missing.')
 elif page=='Stock Screener':
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
  sig=st.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique())); s=s[s.Signal.isin(sig)]
