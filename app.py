@@ -42,21 +42,35 @@ def reset_weights():
  for group, metrics in GROUPS.items():
   st.session_state['custom'+group]=False
   for metric in metrics: st.session_state['metric'+metric]=5
-sidebar_heading('Choose your strategy','Select an investment approach and compare stocks across the universe or their manufacturing subgroup.')
-preset=st.sidebar.selectbox('Strategy',list(PRESETS),key='strategy_preset'); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup'],key='ranking_basis'); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
-weights={}; scores=pd.DataFrame(index=d.index)
-sidebar_heading('Build your own ranking','Adjust the importance of each category. Weights are normalized automatically.')
-with st.sidebar.expander('Customize factor weights',expanded=True):
+# Preserve ranking widget values when moving between pages.
+for key in ['strategy_preset','ranking_basis']+[name+group for name in PRESETS for group in GROUPS]+['custom'+group for group in GROUPS]+['metric'+metric for metric in METRICS]:
+ if key in st.session_state: st.session_state[key]=st.session_state[key]
+# Render the same controls in exactly one location, before computing scores.
+st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
+if page=='Stock Screener':
+ st.header('Stock Screener')
+ ranking_panel=st.expander('Build Your Own Ranking',expanded=True)
+else:
+ sidebar_heading('Choose your strategy','Select an investment approach and ranking basis.')
+ ranking_panel=st.sidebar.expander('Build your own ranking',expanded=True)
+with ranking_panel:
+ st.caption('Choose a strategy and adjust factor weights. Weights are normalized automatically; overall rankings remain fixed.')
+ preset=st.selectbox('Strategy',list(PRESETS),key='strategy_preset')
+ relative=st.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup'],key='ranking_basis')
+ suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
+ weights={}; scores=pd.DataFrame(index=d.index)
+ factor_columns=st.columns(2) if page=='Stock Screener' else [st.container()]
  for i,(group,metrics) in enumerate(GROUPS.items()):
-  weights[group]=st.slider(group,0,100,PRESETS[preset][i],5,key=preset+group)
-  mw={m:1 for m in metrics}
-  if st.checkbox('Customize '+group,key='custom'+group):
-   mw={m:st.slider(m,0,10,5,key='metric'+m) for m in metrics}
+  with factor_columns[i%len(factor_columns)]:
+   weights[group]=st.slider(group,0,100,PRESETS[preset][i],5,key=preset+group)
+   mw={m:1 for m in metrics}
+   if st.checkbox('Customize '+group,key='custom'+group):
+    mw={m:st.slider(m,0,10,5,key='metric'+m) for m in metrics}
   active=[m for m in metrics if mw[m]>0]; cols=[m+suffix for m in active]
   if not cols: scores[group]=np.nan; continue
   a=d[cols]; w=np.array([mw[m] for m in active]); den=a.notna().mul(w).sum(axis=1)
   scores[group]=(a.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/w.sum()>=.6)
-st.sidebar.button('Reset to Default Weights',on_click=reset_weights,use_container_width=True)
+ st.button('Reset to Default Weights',on_click=reset_weights,use_container_width=True)
 w=pd.Series(weights); den=scores.notna().mul(w).sum(axis=1)
 d['Custom Score']=(scores.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/max(w.sum(),1)>=.8)
 if not w.sum(): st.sidebar.warning('Select at least one positive weight.')
@@ -69,7 +83,6 @@ sidebar_heading('Define long candidates','Set the minimum percentile required fo
 threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
 d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max(90,threshold),d['Custom Percentile']>=threshold],['Insufficient data','Strong long candidate','Long candidate'],default='Not a Long Candidate')
 scope=d[d.Sector.isin(sectors)].copy()
-st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
 def chart(fig): st.plotly_chart(fig,use_container_width=True)
@@ -82,7 +95,7 @@ if page=='Market Overview':
  a,b,c,e=st.columns(4)
  a.metric('Companies',len(scope)); b.metric('Long candidates',int(scope.Signal.isin(['Long candidate','Strong long candidate']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
  st.subheader('Leading candidates')
- st.caption('Overall rankings use the fixed baseline. Custom rankings reflect your sidebar settings.')
+ st.caption('Overall rankings use the fixed baseline. Custom rankings reflect your current ranking settings.')
  for tab,score,rank in zip(st.tabs(['Overall leaders','Custom leaders']),['Overall Score','Custom Score'],['Overall Rank','Custom Rank']):
   with tab:
    leaders=scope.dropna(subset=[score]).sort_values([score,'Ticker'],ascending=[False,True]).head(10)
@@ -145,7 +158,7 @@ elif page=='Stock Screener':
  count=st.slider('Companies to display',1,max(2,len(d)),min(50,len(d)))
  extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E'])
  out=s.sort_values(sort_by,ascending=ascending if sort_by.endswith('Rank') else not ascending,na_position='last')[cols+extra].head(count)
- st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the sidebar ranking basis and weights.')
+ st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the ranking basis and weights selected above.')
  st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
  st.header('Chart Playground')
