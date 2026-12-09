@@ -22,7 +22,7 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     st.subheader('Does your investment thesis survive changing priorities?')
     st.write('The Conviction Lab tests whether a company remains an attractive Buy candidate when investment priorities change. A company that ranks well under many different factor weights is less dependent on one particular investment philosophy. This is a test of ranking stability, not a historical backtest.')
     st.caption('Full-universe ranks using fixed factor scores and equal metric weights within each factor. Sidebar custom weights do not affect this experiment; group filters only control which companies you can select.')
-    ticker=st.selectbox('Company',sorted(scope.Ticker),key='conv_ticker')
+    ticker=st.selectbox('Company',sorted(scope.Ticker),format_func=lambda t:t+' - '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]),key='conv_ticker')
     idx=d.index[d.Ticker.eq(ticker)][0]
     presets={**presets,'Momentum':[0,0,0,0,0,100,0]}
     st.markdown('**1. Compare investment philosophies**')
@@ -61,7 +61,7 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     if eligible.any():
         st.plotly_chart(px.histogram(pd.DataFrame({'Rank':row.dropna()}),x='Rank',nbins=20,title='Distribution of eligible ranks').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
         st.caption('A narrow distribution indicates a more stable rank; a wide distribution indicates sensitivity to weighting choices.')
-    summary=pd.DataFrame({'Ticker':d.Ticker,'Top cutoff frequency (%)':rr.le(top).mean(axis=1)*100,'Median eligible rank':rr.median(axis=1),'Eligible scenarios (%)':rr.notna().mean(axis=1)*100})
+    summary=pd.DataFrame({'Ticker':d.Ticker,'Company':d.Company,'Top cutoff frequency (%)':rr.le(top).mean(axis=1)*100,'Median eligible rank':rr.median(axis=1),'Eligible scenarios (%)':rr.notna().mean(axis=1)*100})
     all_pct=avg.rsub(counts,axis=1).div((counts-1).replace(0,np.nan),axis=1)*100
     all_pct=all_pct.mask(rr.notna() & (counts==1),50)
     all_signals=classify(all_pct,threshold,sell_threshold)
