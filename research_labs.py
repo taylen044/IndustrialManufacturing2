@@ -61,6 +61,56 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     if eligible.any():
         st.plotly_chart(px.histogram(pd.DataFrame({'Rank':row.dropna()}),x='Rank',nbins=20,title='Distribution of eligible ranks').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
         st.caption('A narrow distribution indicates a more stable rank; a wide distribution indicates sensitivity to weighting choices.')
+    st.subheader('Investment Signal Drivers')
+    st.write('Explore the exact factor weights that produced each investment signal for the selected company. These are the same simulated combinations used to calculate its Robustness Score.')
+    combinations=pd.DataFrame(w*100,columns=list(scores.columns))
+    factors=list(scores.columns)
+    combinations.insert(0,'Combination',np.arange(1,n+1))
+    combinations['Rank']=row.to_numpy()
+    combinations['Percentile']=percentile.to_numpy()
+    a_scores=scores.loc[idx].to_numpy(float)
+    valid=np.isfinite(a_scores)
+    denom=w@valid.astype(float)
+    combinations['Score']=np.divide(w@np.where(valid,a_scores,0),denom,out=np.full(n,np.nan),where=(denom>0)&(denom>=.8*w.sum(axis=1)))
+    combinations['Signal']=signals
+    present=[label for label in SIGNAL_COLORS if label in set(signals)]
+    st.markdown('**Average factor weights by signal**')
+    st.write('Compare the average allocation to each factor among combinations producing different signals. The number of combinations in each group is shown in the legend.')
+    defaults=[x for x in ['Strong Buy','Buy','Sell','Strong Sell'] if x in present] or present
+    chosen=st.multiselect('Signals to compare',present,default=defaults,key='conv_driver_signals')
+    if chosen:
+        means=combinations[combinations.Signal.isin(chosen)].groupby('Signal')[factors].mean().reset_index().melt(id_vars='Signal',var_name='Factor',value_name='Average weight (%)')
+        means['Signal group']=means.Signal.map(lambda x:f'{x} (n={(combinations.Signal==x).sum()})')
+        colors={f'{x} (n={(combinations.Signal==x).sum()})':SIGNAL_COLORS[x] for x in chosen}
+        st.plotly_chart(px.bar(means,x='Factor',y='Average weight (%)',color='Signal group',barmode='group',color_discrete_map=colors,category_orders={'Factor':factors,'Signal group':list(colors)},title='Average factor allocation by investment signal').update_layout(legend_title_text='Signal and sample size'),theme=None,use_container_width=True)
+    else: st.info('Select at least one signal to compare.')
+    positive=combinations.Signal.isin(['Strong Buy','Buy']); negative=combinations.Signal.isin(['Sell','Strong Sell'])
+    if positive.any() and negative.any():
+        pos=combinations.loc[positive,factors].mean(); neg=combinations.loc[negative,factors].mean(); diff=pos-neg
+        hi=diff.idxmax(); lo=diff.idxmin()
+        st.write(f'**What drives {ticker}’s signals?** Among the sampled combinations, {hi} has the largest increase in average weight for Buy/Strong Buy versus Sell/Strong Sell ({pos[hi]:.1f}% versus {neg[hi]:.1f}%). {lo} has the largest decrease ({pos[lo]:.1f}% versus {neg[lo]:.1f}%). This compares {positive.sum():,} positive and {negative.sum():,} negative combinations.')
+    elif positive.any():
+        pos=combinations.loc[positive,factors].mean(); hi=pos.idxmax()
+        st.write(f'Among {positive.sum():,} Buy or Strong Buy combinations, {hi} has the highest average weight ({pos[hi]:.1f}%). No Sell or Strong Sell combinations were observed, so a positive-versus-negative comparison is unavailable.')
+    else: st.info('No Buy or Strong Buy combinations were observed under these settings. Try a different variation level or company to explore positive signals.')
+    st.caption('These are descriptive associations, not independent causal effects. Factor weights sum to 100%, so increasing one changes the allocation to others.')
+    st.markdown('**Factor weight versus ranking**')
+    factor=st.selectbox('Factor to investigate',factors,key='conv_driver_factor')
+    plotted=combinations.dropna(subset=['Rank'])
+    if not plotted.empty:
+        fig=px.scatter(plotted,x=factor,y='Rank',color='Signal',color_discrete_map=SIGNAL_COLORS,category_orders={'Signal':list(SIGNAL_COLORS)},hover_data=['Combination','Score','Percentile'],labels={factor:f'{factor} weight (%)'},title=f'{factor} weight versus company rank')
+        fig.update_yaxes(autorange='reversed'); fig.update_traces(marker={'size':6,'opacity':.65})
+        st.plotly_chart(fig,theme=None,use_container_width=True)
+        st.caption('Each dot is one eligible combination. Rank 1 is best and appears at the top. Other factor weights also vary across dots.')
+    else: st.info('No eligible rankings to plot.')
+    st.markdown('**Weight Combination Explorer**')
+    st.write('Filter by investment signal to inspect the exact allocations, resulting score, percentile and rank. Click a column heading to sort the table.')
+    selected=st.multiselect('Filter combinations by signal',present,default=[x for x in ['Strong Buy','Buy'] if x in present] or present,key='conv_explorer_signals')
+    filtered=combinations[combinations.Signal.isin(selected)].sort_values(['Rank','Score'],ascending=[True,False])
+    display=filtered[['Combination','Signal','Rank','Score','Percentile']+factors].rename(columns={f:f+' (%)' for f in factors})
+    st.caption(f'{len(display):,} of {n:,} tested combinations shown. Weights are displayed as percentages; rounding may affect displayed totals.')
+    st.dataframe(display.round(2),hide_index=True,use_container_width=True)
+    st.download_button('Download selected weight combinations',display.to_csv(index=False),f'{ticker}_weight_combinations.csv',key='conv_driver_download')
     summary=pd.DataFrame({'Ticker':d.Ticker,'Company':d.Company,'Top cutoff frequency (%)':rr.le(top).mean(axis=1)*100,'Median eligible rank':rr.median(axis=1),'Eligible scenarios (%)':rr.notna().mean(axis=1)*100})
     all_pct=avg.rsub(counts,axis=1).div((counts-1).replace(0,np.nan),axis=1)*100
     all_pct=all_pct.mask(rr.notna() & (counts==1),50)
