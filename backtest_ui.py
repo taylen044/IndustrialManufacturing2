@@ -2,40 +2,112 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import backtest as bt
+
+LABELS={'SPY':'SPY — S&P 500','XLI':'XLI — Industrial sector'}
+DESCRIPTIONS={'Balanced':'Combines profitability, earnings quality, growth, financial health, momentum and risk.','Quality':'Prioritizes profitability and reliable earnings.','Growth':'Prioritizes growth in revenue, net income and free cash flow.','Momentum':'Prioritizes recent stock returns.','Low Risk':'Prioritizes financial health and lower historical risk.','Fundamental':'Uses financial statement factors without momentum or market risk factors.'}
 @st.cache_data
 def prepared(): return bt.prepare()
+def saved(name):
+    d=pd.read_csv(bt.ROOT/name)
+    return d.loc[:,~d.columns.str.contains('drawdown',case=False)]
+def table(d): st.dataframe(d.round(3),use_container_width=True)
+def plot(d,title): st.plotly_chart(px.line(d.rename(columns=LABELS),title=title,labels={'value':'Investment value ($)','variable':'Investment'}),use_container_width=True)
+def settings(p,key):
+    dates=p[0].index
+    preset=st.selectbox('Investment strategy',list(bt.PRESETS)+['Custom'],key=key+'preset')
+    st.write(DESCRIPTIONS.get(preset,'Build your own strategy from the financial factors below.'))
+    base=bt.PRESETS.get(preset,bt.PRESETS['Balanced']); weights={}; mw={}
+    with st.expander('Customize financial factor weights',expanded=preset=='Custom'):
+        st.caption('Weights are normalized automatically. Historical valuation ratios are unavailable, so they are excluded.')
+        cols=st.columns(2)
+        for i,(g,ms) in enumerate(bt.GROUPS.items()):
+            weights[g]=cols[i%2].slider(g,0,100,base[i],key=key+preset+g)
+            if cols[i%2].checkbox('Individual metrics: '+g,key=key+preset+'check'+g):
+                for m in ms: mw[m]=cols[i%2].slider(m,0,10,5,key=key+preset+m)
+    a,b=st.columns(2)
+    start=a.date_input('Starting date',max(dates[1],pd.Timestamp('2023-01-03')).date(),min_value=dates[1].date(),max_value=dates[-1].date(),key=key+'start')
+    end=b.date_input('Ending date',dates[-1].date(),min_value=dates[1].date(),max_value=dates[-1].date(),key=key+'end')
+    capital=a.number_input('Starting investment ($)',100.,1e9,10000.,step=1000.,key=key+'capital')
+    n=b.slider('Number of stocks',5,50,10,key=key+'n',help='Number of highest-ranked eligible companies held at each rebalance.')
+    freq=a.selectbox('Rebalancing frequency',['Monthly','Quarterly','Semi-annually','Annually'],index=1,key=key+'freq',help='How often rankings and holdings are updated.')
+    cost=b.number_input('Transaction cost (%)',0.,5.,.1,step=.05,key=key+'cost')/100
+    st.info(f'From {start} to {end}, the simulation starts with ${capital:,.2f}, attempts to buy the top {n} eligible stocks in equal weights, and updates holdings {freq.lower()}. Trading costs are {cost:.2%} of traded value. If there are insufficient eligible stocks or missing trade quotes, the rebalance is skipped.')
+    return start,end,capital,n,freq,cost,weights,mw
+
+def results(run,capital,key):
+    h,co,t,sk=run; m=bt.metrics(co,capital); s=m.loc['Strategy']
+    a,b,c,d=st.columns(4)
+    a.metric('Final value',f'${s["Final Value ($)"]:,.2f}'); b.metric('Total return',f'{s["Total Return (%)"]:.2f}%'); c.metric('Annualized return',f'{s["CAGR (%)"]:.2f}%'); d.metric('Sharpe ratio',f'{s["Sharpe Ratio"]:.2f}')
+    st.subheader('What happened?')
+    st.write(f'The strategy returned {s["Total Return (%)"]:.2f}% overall, with annualized volatility of {s["Volatility (%)"]:.2f}%.')
+    for k in ['SPY','XLI']:
+        diff=s['Total Return (%)']-m.loc[k,'Total Return (%)']; sd=s['Sharpe Ratio']-m.loc[k,'Sharpe Ratio']
+        st.write(f'Compared with {LABELS[k]}, the strategy returned {diff:+.2f} percentage points more (negative means underperformance). Its Sharpe ratio difference was {sd:+.2f}.')
+    plot(co,'Growth of your investment'); table(m.rename(index=LABELS))
+    fees=t['Transaction Cost'].sum() if not t.empty else 0
+    st.write(f'Completed rebalances: {len(t)} | Trading costs: ${fees:,.2f} | Days fully in cash: {int((h.Cash>=h.Strategy-.01).sum())} | Missing quote days: {int((h["Missing Holding Prices"]>0).sum())}')
+    with st.expander('Historical holdings, trades and skipped rebalances'):
+        table(t); table(sk)
+        st.plotly_chart(px.line(co.rename(columns=LABELS).pct_change(63)*100,title='Rolling 63-trading-day return (%)'))
+        st.download_button('Download trades',t.to_csv(index=False),key+'_trades.csv',key=key+'trades')
+    st.download_button('Download investment history',co.to_csv(),key+'_history.csv',key=key+'history')
+
 def show():
- st.header('Backtesting Lab'); st.caption('Historical simulation • independent of current screener weights and filters • USD-listed universe for custom runs')
- mode=st.radio('Research mode',['Custom backtest','Strategy comparison','Diversification & sensitivity','Out-of-sample'],horizontal=True)
- if mode=='Strategy comparison':
-  s=pd.read_csv(bt.ROOT/'strategy_comparison.csv',parse_dates=['Date']).set_index('Date'); st.plotly_chart(px.line(s,title='Original Colab strategy experiments'),use_container_width=True); st.dataframe(pd.read_csv(bt.ROOT/'strategy_summary.csv').drop(columns=['Max Drawdown (%)'],errors='ignore'),hide_index=True); st.dataframe(pd.read_csv(bt.ROOT/'execution_check.csv'),hide_index=True); st.warning('Strategies started investing on different dates. Original experiments are preserved, not recomputed by the custom engine.'); common=s.loc['2024-07-01':]; st.plotly_chart(px.line(common/common.iloc[0]*10000,title='Common-period comparison (rebased)')); return
- p=prepared(); dates=p[0].index; preset=st.selectbox('Historical strategy',list(bt.PRESETS)); weights={}; mw={}
- with st.expander('Historical factor weights',expanded=True):
-  cols=st.columns(3)
-  for i,(g,ms) in enumerate(bt.GROUPS.items()):
-   weights[g]=cols[i%3].slider(g,0,100,bt.PRESETS[preset][i],key='bt'+preset+g)
-   if cols[i%3].checkbox('Individual weights: '+g,key='btm'+g):
-    for m in ms: mw[m]=cols[i%3].slider(m,0,10,5,key='btmetric'+m)
- a,b,c=st.columns(3); start=a.date_input('Start',pd.Timestamp('2023-01-03').date(),min_value=dates[1].date(),max_value=dates[-1].date()); end=b.date_input('End',dates[-1].date(),min_value=dates[1].date(),max_value=dates[-1].date()); capital=c.number_input('Initial capital ($)',100.,1e9,10000.,step=1000.); n=a.slider('Holdings',5,50,10); freq=b.selectbox('Rebalance',['Monthly','Quarterly','Semi-annually','Annually'],index=1); cost=c.number_input('Cost per traded dollar (%)',0.,5.,.1,step=.05)/100
- if mode=='Out-of-sample': split=st.date_input('First evaluation date',pd.Timestamp('2025-01-02').date(),min_value=dates[1].date(),max_value=dates[-1].date()); st.caption('Freeze weights before evaluating. This split is retrospective, not an untouched prospective test.')
- if mode=='Diversification & sensitivity':
-  st.dataframe(pd.read_csv(bt.ROOT/'diversification_summary.csv').drop(columns=['Max Drawdown (%)'],errors='ignore'),hide_index=True); st.dataframe(pd.read_csv(bt.ROOT/'rebalance_summary.csv').drop(columns=['Max Drawdown (%)'],errors='ignore'),hide_index=True); dimension=st.selectbox('Custom sensitivity variable',['Holdings','Rebalancing','Transaction costs']); st.caption('Runs the same strategy while changing one variable.')
- if st.button('Run simulation',type='primary'):
-  try:
-   if mode=='Diversification & sensitivity':
-    vals={'Holdings':[5,10,20,30,50],'Rebalancing':['Monthly','Quarterly','Semi-annually','Annually'],'Transaction costs':[0,.001,.0025,.005]}[dimension]; results=[]
-    for v in vals:
-     h,co,t,sk=bt.run(p,start,end,capital,v if dimension=='Holdings' else n,v if dimension=='Rebalancing' else freq,v if dimension=='Transaction costs' else cost,weights,mw); results.append({'Scenario':str(v),**bt.metrics(co,capital).loc['Strategy'].to_dict(),'Rebalances':len(t)})
-    st.session_state['bt_result']=(mode,pd.DataFrame(results));
-   elif mode=='Out-of-sample':
-    if not start<split<end: raise ValueError('Evaluation date must fall inside selected period.')
-    st.session_state['bt_result']=(mode,[(label,bt.run(p,s,e,capital,n,freq,cost,weights,mw)) for label,s,e in [('Development',start,pd.Timestamp(split)-pd.Timedelta(days=1)),('Evaluation',split,end)]],capital)
-   else: st.session_state['bt_result']=(mode,[('Custom simulation',bt.run(p,start,end,capital,n,freq,cost,weights,mw))],capital)
-  except ValueError as e: st.error(str(e)); return
- result=st.session_state.get('bt_result');
- if result and result[0]==mode:
-  st.caption('Showing last completed run; rerun after changing inputs.')
-  if mode=='Diversification & sensitivity': st.dataframe(result[1],hide_index=True); st.plotly_chart(px.bar(result[1],x='Scenario',y='Sharpe Ratio')); return
-  for label,(h,co,t,sk) in result[1]:
-   cap=result[2]; m=bt.metrics(co,cap); st.subheader(label); a,b,c=st.columns(3); a.metric('Final value',f'${m.loc["Strategy","Final Value ($)"]:,.2f}'); b.metric('Total return',f'{m.loc["Strategy","Total Return (%)"]:.2f}%'); c.metric('Sharpe',f'{m.loc["Strategy","Sharpe Ratio"]:.2f}'); st.plotly_chart(px.line(co,title='Portfolio growth vs benchmarks')); st.plotly_chart(px.line(co.pct_change(63)*100,title='Rolling 63-trading-day return (%)')); st.dataframe(m.round(3)); st.write('Rebalances:',len(t),'| Days fully in cash:',int((h.Cash>=h.Strategy-.01).sum()),'| Missing quote days:',int((h['Missing Holding Prices']>0).sum())); st.subheader('Historical holdings and trades'); st.dataframe(t,hide_index=True); st.write('Skipped rebalances'); st.dataframe(sk,hide_index=True); st.download_button('Download performance',co.to_csv(),label.lower().replace(' ','_')+'.csv',key='download'+label); st.download_button('Download trades',t.to_csv(index=False),label.lower().replace(' ','_')+'_trades.csv',key='trades'+label)
- st.info('Limitations: current-universe survivorship bias; assumed 90-day financial reporting lag; potentially restated statements; no historical valuation factors; stale quotes carried forward for marking only; approximate fees; no taxes or slippage beyond selected fee. Historical performance is not a forecast.')
+    st.markdown('**How backtesting works:** Rank stocks using information estimated to be available at each historical decision date, buy the leading eligible stocks, and repeat at each rebalance. Compare the resulting investment with two benchmarks.')
+    st.caption('SPY tracks the S&P 500 (broad US market). XLI tracks the industrial sector of the S&P 500. The historical model uses USD-listed stocks and is independent of the current screener settings.')
+    mode=st.radio('Research section',['Run Your Own Backtest','Compare Strategies','Advanced Research'],horizontal=True)
+    if mode=='Compare Strategies':
+        st.subheader('Compare six investment approaches')
+        table(pd.DataFrame(list(DESCRIPTIONS.items()),columns=['Strategy','What it prioritizes']))
+        s=saved('strategy_comparison.csv').set_index('Date'); s.index=pd.to_datetime(s.index)
+        common=st.checkbox('Compare from July 2024 using a common starting value',value=True)
+        if common:
+            s=s.loc['2024-07-01':]; s=s/s.iloc[0]*10000
+        plot(s,'Historical strategy comparison')
+        m=bt.metrics(s,10000); table(m.rename(index=LABELS))
+        st.plotly_chart(px.bar(m.reset_index(),x='index',y='Total Return (%)',labels={'index':'Strategy'},title='Total return comparison'))
+        st.caption('Original saved Colab experiments; strategies started investing on different dates. Rebasing compares subsequent performance but does not rerun holdings. Metrics are recalculated for the displayed period.')
+        with st.expander('Original experiment statistics and investment dates'):
+            table(saved('strategy_summary.csv')); table(saved('execution_check.csv'))
+    elif mode=='Run Your Own Backtest':
+        p=prepared(); st.subheader('1. Configure your strategy'); args=settings(p,'own')
+        if st.button('Run backtest',type='primary'):
+            st.session_state.pop('own_result',None)
+            try:
+                with st.spinner('Simulating historical investment decisions...'): st.session_state['own_result']=(bt.run(p,*args),args[2])
+            except ValueError as e: st.error(str(e))
+        if 'own_result' in st.session_state:
+            st.subheader('2. Understand your results'); st.caption('Last completed simulation. Run again after changing settings.'); results(*st.session_state['own_result'],'own')
+    else:
+        research=st.selectbox('Research question',['Diversification','Rebalancing frequency','Transaction costs','Separate evaluation period'])
+        if research=='Diversification': st.write('Does holding more stocks reduce volatility?'); table(saved('diversification_summary.csv'))
+        elif research=='Rebalancing frequency': st.write('How does trading frequency affect returns and costs?'); table(saved('rebalance_summary.csv'))
+        elif research=='Transaction costs': st.write('How sensitive is performance to trading fees?')
+        else: st.write('Compare a development period and a later evaluation period using identical settings. This is retrospective, not a genuinely untouched test.')
+        p=prepared(); args=settings(p,'adv'); start,end,capital,n,freq,cost,w,mw=args
+        if research=='Separate evaluation period': split=st.date_input('First evaluation date',pd.Timestamp('2025-01-02').date(),min_value=p[0].index[1].date(),max_value=p[0].index[-1].date())
+        if st.button('Run research experiment',type='primary'):
+            st.session_state.pop('adv_result',None)
+            try:
+                with st.spinner('Running historical experiments...'):
+                    if research=='Separate evaluation period':
+                        if not start<split<end: raise ValueError('Evaluation date must fall inside the selected period.')
+                        out=[(label,bt.run(p,a,b,capital,n,freq,cost,w,mw)) for label,a,b in [('Development',start,pd.Timestamp(split)-pd.Timedelta(days=1)),('Evaluation',split,end)]]
+                    else:
+                        vals={'Diversification':[5,10,20,30,50],'Rebalancing frequency':['Monthly','Quarterly','Semi-annually','Annually'],'Transaction costs':[0,.001,.0025,.005]}[research]; rows=[]
+                        for v in vals:
+                            h,co,t,sk=bt.run(p,start,end,capital,v if research=='Diversification' else n,v if research=='Rebalancing frequency' else freq,v if research=='Transaction costs' else cost,w,mw)
+                            rows.append({'Scenario':f'{v:.2%}' if research=='Transaction costs' else str(v),**bt.metrics(co,capital).loc['Strategy'].to_dict(),'Rebalances':len(t),'Trading costs ($)':t['Transaction Cost'].sum() if not t.empty else 0})
+                        out=pd.DataFrame(rows)
+                    st.session_state['adv_result']=(research,out,capital)
+            except ValueError as e: st.error(str(e))
+        r=st.session_state.get('adv_result')
+        if r and r[0]==research:
+            st.caption('Last completed experiment; rerun after changing settings.')
+            if isinstance(r[1],pd.DataFrame):
+                table(r[1]); metric=st.selectbox('Compare results by',['Total Return (%)','CAGR (%)','Volatility (%)','Sharpe Ratio','Trading costs ($)']); st.plotly_chart(px.bar(r[1],x='Scenario',y=metric))
+            else:
+                for label,run in r[1]: st.subheader(label); results(run,r[2],label)
+    with st.expander('Financial terms explained'):
+        table(pd.DataFrame([('Final value','Ending investment value'),('Total return','Overall percentage gain or loss'),('CAGR','Equivalent annual compounded return'),('Volatility','Annualized standard deviation of daily returns'),('Sharpe ratio','Annualized arithmetic excess return per unit of volatility; assumes a 3% annual risk-free rate'),('Excess return','Difference in total returns versus a benchmark, in percentage points'),('Transaction costs','Estimated fees on traded value'),('Turnover','Approximate traded value relative to portfolio value')],columns=['Metric','Meaning']))
+    st.info('Limitations: current-universe survivorship bias; assumed 90-day financial reporting lag; potentially restated statements; no historical valuation factors; stale quotes carried forward for marking only; approximate fees; no taxes or slippage beyond selected fee. Historical performance is not a forecast.')
