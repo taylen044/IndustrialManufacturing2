@@ -122,4 +122,9 @@ elif page=='Backtesting Lab':
  from backtest_ui import show
  show()
 else:
- st.header('Methodology'); st.write('162 original manufacturing stocks; Expedia and Costco excluded. Saved Yahoo Finance snapshot. Percentile scores use the supplied cleaned dataset; higher scores indicate preferred factor values. Subgroups use the original Sector classifications. Category scores require 60% weighted coverage; overall scores require 80%. Rankings are relative, not expected returns.'); st.write('STA = (net income − CFO)/assets; SNOA = (assets − cash − liabilities + debt)/assets; B/M = book equity/market cap; GPA = gross profit/assets; ROIC = NOPAT/average invested capital. Altman Z uses standard manufacturing coefficients. Annual FCF = CFO − absolute CapEx. GMgeo = geometric mean of three annual gross margins.'); st.write('Annual and trailing metrics have different periods. Revenue and EBITDA may be reconstructed; annual EPS growth is excluded. Risk-free rate for saved Sharpe is 3%; fallback tax rate is 25%. Correlated factors may double-count signals. Foreign currency 
+ st.header('Methodology')
+ st.write('Percentile-based rankings across 162 manufacturing stocks using historical Yahoo Finance data.')
+ st.write('Rankings are relative and do not represent expected returns.')
+ st.write('Financial metrics include valuation, profitability, earnings quality, growth, financial health, momentum and risk.')
+ st.write('Historical performance does not guarantee future results.')
+ st.dataframe(pd.DataFrame([(g,m) for g,ms in GROUPS.items() for m in ms],columns=['Factor','Metric']),hide_index=True)
