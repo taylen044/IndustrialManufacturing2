@@ -415,8 +415,8 @@ else:
    ('Risk','Sharpe Ratio','(Annualized arithmetic return - risk-free rate) / annualized volatility','Higher','Excess return per unit of total risk.')]
   md=pd.DataFrame(definitions,columns=['Factor','Metric','Formula / definition','Preferred direction','Interpretation'])
   selected=st.selectbox('Metric category',list(GROUPS)+['All'],key='method_category')
-  st.dataframe((md if selected=='All' else md[md.Factor.eq(selected)])[['Metric','Formula / definition','Preferred direction','Interpretation']],hide_index=True,use_container_width=True)
-  st.download_button('Download metric reference',md.to_csv(index=False),'metric_reference.csv')
+  st.dataframe((md if selected=='All' else md[md.Factor.eq(selected)])[['Factor','Metric','Formula / definition','Preferred direction']].rename(columns={'Factor':'Category'}),hide_index=True,use_container_width=True)
+  st.download_button('Download metric reference',md[['Factor','Metric','Formula / definition','Preferred direction']].rename(columns={'Factor':'Category'}).to_csv(index=False),'metric_reference.csv')
   if selected in ['Financial Health','All']:
    st.markdown('**Altman Z-Score**')
    st.latex(r'Z=0.012X_1+0.014X_2+0.033X_3+0.006X_4+0.999X_5')
