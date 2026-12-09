@@ -136,16 +136,57 @@ elif page=='Stock Screener':
    a,b=st.slider(m,float(lo),float(hi),(float(lo),float(hi))); s=s[s[m].between(a,b)]
  extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E']); sort_by=st.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1); out=s.sort_values(sort_by,ascending=True)[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
- options=METRICS+['Overall Score','Overall Rank','Custom Score','Custom Rank']; mode=st.radio('Chart',['Scatter','Ranking','Distribution','Correlation'])
- x=st.selectbox('Metric',options)
- if mode=='Scatter':
-    y=st.selectbox('Y metric',options,index=1); chart(px.scatter(scope,x=x,y=y,color='Sector',hover_name='Ticker'))
- elif mode=='Ranking':
-  n=st.slider('Companies',5,50,20); ascending=st.checkbox('Lowest values first'); chart(px.bar(scope.dropna(subset=[x]).sort_values(x,ascending=ascending).head(n),x='Ticker',y=x,color='Sector'))
- elif mode=='Distribution': chart(px.histogram(scope,x=x,color='Sector',nbins=30))
+ st.header('Chart Playground')
+ st.caption('Select individual stocks, apply financial criteria and build your own charts.')
+ options=METRICS+['Overall Score','Overall Rank','Custom Score','Custom Rank','Metric Coverage %']
+ pool=scope.copy(); pool[options]=pool[options].replace([np.inf,-np.inf],np.nan)
+ with st.expander('Select and filter stocks',expanded=True):
+  signals=st.multiselect('Investment signals',sorted(pool.Signal.unique()),default=sorted(pool.Signal.unique()),key='cp_signals'); pool=pool[pool.Signal.isin(signals)]
+  chosen=st.multiselect('Individual companies (empty = all eligible)',sorted(pool.Ticker),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]),key='cp_tickers')
+  if chosen: pool=pool[pool.Ticker.isin(chosen)]
+  for metric in st.multiselect('Financial criteria',options,key='cp_filters'):
+   a,b,c=st.columns(3); op=a.selectbox(metric+' condition',['At least','At most','Between'],key='cp_op'+metric); valid=scope[metric].replace([np.inf,-np.inf],np.nan).dropna()
+   if valid.empty: st.caption('No data for '+metric); pool=pool.iloc[:0]; continue
+   value=b.number_input(metric+' threshold',value=float(valid.median()),format='%.6f',key='cp_val'+metric)
+   if op=='Between':
+    upper=c.number_input(metric+' upper bound',value=float(valid.max()),format='%.6f',key='cp_upper'+metric); pool=pool[pool[metric].between(value,upper)]
+   elif op=='At least': pool=pool[pool[metric]>=value]
+   else: pool=pool[pool[metric]<=value]
+  a,b=st.columns(2); order=a.selectbox('Select stocks by',options,index=options.index('Custom Score'),key='cp_order'); direction=b.selectbox('Selection order',['Highest values','Lowest values'],index=int(order.endswith('Rank')),key='cp_direction_'+order)
+  n=st.slider('Companies to display',1,max(2,len(scope)),min(15,len(scope)),key='cp_n')
+ selected=pool.dropna(subset=[order]).sort_values([order,'Ticker'],ascending=[direction=='Lowest values',True]).head(n)
+ st.caption(f'{len(selected)} stocks selected from {len(pool)} matching companies. Missing selection metrics are excluded. Ratios use their stored units (e.g. 0.15 = 15% for ROIC).')
+ if selected.empty: st.warning('No stocks match your selection. Adjust the filters.'); st.stop()
+ mode=st.radio('Chart type',['Bar','Scatter','Historical returns','Correlation','Radar','Histogram','Box plot'],horizontal=True,key='cp_mode')
+ if mode in ['Bar','Scatter','Histogram','Box plot']:
+  x=st.selectbox('Financial metric',options,index=options.index('Custom Score'),key='cp_x'); color=st.selectbox('Colour by',['Sector','Ticker','Signal','None'],key='cp_color'); color=None if color=='None' else color
+  plot=selected.dropna(subset=[x]).copy()
+  if mode=='Scatter':
+   y=st.selectbox('Y-axis metric',options,index=options.index('ROIC'),key='cp_y'); plot=plot.dropna(subset=[y]); size=st.selectbox('Bubble size',['None']+options,key='cp_size'); size=None if size=='None' else size
+   if size: plot=plot.dropna(subset=[size]); plot=plot.assign(BubbleSize=plot[size].abs()); size='BubbleSize' if plot.BubbleSize.max()>0 else None
+   fig=px.scatter(plot,x=x,y=y,color=color,size=size,hover_name='Ticker',hover_data=['Company','Overall Score','Custom Score'],title=f'{x} vs {y}')
+  elif mode=='Bar': fig=px.bar(plot,x=x,y='Ticker',color=color,orientation='h',hover_name='Company',title=x+' by company'); fig.update_yaxes(categoryorder='array',categoryarray=plot.Ticker.tolist()[::-1]); fig.update_layout(height=max(400,22*len(plot)))
+  elif mode=='Histogram': fig=px.histogram(plot,x=x,color=color,nbins=st.slider('Bins',5,50,20,key='cp_bins'))
+  else: fig=px.box(plot,x='Sector',y=x,color=color,points='all',hover_name='Ticker')
+  if plot.empty: st.info('No selected stocks have all required chart metrics.')
+  else: chart(fig)
+  st.caption(f'{len(plot)} of {len(selected)} selected stocks have the required chart data.')
+ elif mode in ['Historical returns','Correlation']:
+  kind=st.radio('Correlation data',['Financial metrics','Stock returns'],key='cp_corr_kind') if mode=='Correlation' else 'Stock returns'
+  if kind=='Financial metrics':
+   ms=st.multiselect('Correlation metrics',options,default=['ROIC','P/E','Overall Score','Custom Score'],key='cp_corr_metrics'); method=st.radio('Correlation method',['pearson','spearman'],horizontal=True,key='cp_corr_method')
+   if len(ms)>1 and len(selected)>1: chart(px.imshow(selected[ms].corr(method=method,min_periods=2),zmin=-1,zmax=1,text_auto='.2f',color_continuous_scale='RdBu_r'))
+   else: st.info('Select at least two stocks and two metrics.')
+  else:
+   years=st.slider('Price history (years)',1,5,3,key='cp_years'); p=prices(); p=p[p.Ticker.isin(selected.Ticker)].pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index(); p=p[p.index>=p.index.max()-pd.DateOffset(years=years)].where(lambda a:a>0)
+   if mode=='Historical returns':
+    first=p.apply(lambda s:s.dropna().iloc[0] if s.notna().any() else np.nan); chart(px.line((p/first-1)*100,labels={'value':'Cumulative return (%)','variable':'Ticker'},title='Historical adjusted-price returns')); st.caption('Each stock starts at its first available price in the selected period; returns are in local trading currency.')
+   elif p.shape[1]>1: chart(px.imshow(p.pct_change(fill_method=None).corr(min_periods=20),zmin=-1,zmax=1,text_auto='.2f',color_continuous_scale='RdBu_r'))
+   else: st.info('Select at least two stocks with price history.')
  else:
-  ms=st.multiselect('Correlation metrics',options,default=options[:8]);
-  if len(ms)>1: chart(px.imshow(scope[ms].corr(method='spearman'),zmin=-1,zmax=1,color_continuous_scale='RdBu_r',text_auto='.2f'))
+  basis=st.radio('Factor score basis',['Overall','Custom'],horizontal=True,key='cp_radar_basis'); factor=base_scores if basis=='Overall' else scores; radar=factor.loc[selected.index].assign(Ticker=selected.Ticker).melt(id_vars='Ticker',var_name='Factor',value_name='Score'); chart(px.line_polar(radar,r='Score',theta='Factor',color='Ticker',line_close=True,range_r=[0,100])); st.caption('Factor scores are percentiles, not raw financial ratios.')
+ st.subheader('Selected companies')
+ extra=st.multiselect('Additional table metrics',METRICS,default=['ROIC','P/E','Annual FCF Yield'],key='cp_table'); out=selected[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export selected companies',out.to_csv(index=False),'chart_selection.csv',key='cp_export')
 elif page=='Company Analysis':
  t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company); st.write(r.Signal, ' | ',r.Sector)
  a,b,c,e=st.columns(4); a.metric('Overall Score',f'{r["Overall Score"]:.2f}'); b.metric('Overall Rank',f'{r["Overall Rank"]:.0f}' if pd.notna(r['Overall Rank']) else 'N/A'); c.metric('Custom Score',f'{r["Custom Score"]:.2f}'); e.metric('Custom Rank',f'{r["Custom Rank"]:.0f}' if pd.notna(r['Custom Rank']) else 'N/A')
