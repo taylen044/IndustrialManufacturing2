@@ -13,6 +13,15 @@ PRESETS={'Balanced':[25,20,15,15,10,10,5],'Deep value':[50,15,15,5,10,0,5],'Grow
 def load(name):
  d=pd.read_csv(ROOT/name,low_memory=False); return d[~d.Ticker.isin(['EXPE','COST'])].copy()
 d=load('universe_scored.csv'); d['Metric Coverage %']=d[METRICS].notna().mean(axis=1)*100; st.sidebar.title('Research terminal')
+# Fixed baseline: full-universe percentiles, equal metric weights within each group.
+base_scores=pd.DataFrame(index=d.index)
+for group, metrics in GROUPS.items():
+ a=d[[m+' Percentile' for m in metrics]]
+ base_scores[group]=a.mean(axis=1).where(a.notna().mean(axis=1)>=.6)
+base_weights=pd.Series(dict(zip(GROUPS,PRESETS['Balanced'])))
+base_den=base_scores.notna().mul(base_weights).sum(axis=1)
+d['Overall Score']=(base_scores.fillna(0).mul(base_weights).sum(axis=1)/base_den.replace(0,np.nan)).where(base_den>=.8*base_weights.sum())
+d['Overall Rank']=d['Overall Score'].rank(ascending=False,method='min')
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
 preset=st.sidebar.selectbox('Strategy',list(PRESETS)); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup']); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
 weights={}; scores=pd.DataFrame(index=d.index)
@@ -39,7 +48,7 @@ d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique())); scope=d[d.Sector.isin(sectors)].copy()
 st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
-cols=['Ticker','Company','Sector','Custom Score','Custom Rank','Signal','Metric Coverage %']
+cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
 def chart(fig): st.plotly_chart(fig,use_container_width=True)
 def choose(): return st.selectbox('Company',sorted(scope.Ticker),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]))
 def prices():
@@ -47,7 +56,7 @@ def prices():
 if page=='Market Overview':
  a,b,c,e=st.columns(4); a.metric('Companies',len(scope)); b.metric('Financial metrics',len(METRICS)); c.metric('Long candidates',scope.Signal.str.contains('candidate').sum()); e.metric('Highest score',f'{scope["Custom Score"].max():.2f}')
  chart(px.scatter(scope,x='Annual FCF Yield',y='ROIC',color='Sector',hover_name='Ticker',hover_data=['Custom Score'],title='Value versus capital efficiency'))
- st.subheader('Leading candidates'); st.dataframe(scope.sort_values('Custom Score',ascending=False)[cols].head(20),hide_index=True)
+ st.subheader('Leading candidates'); sort_by=st.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1); st.dataframe(scope.sort_values(sort_by,ascending=True)[cols].head(20),hide_index=True)
  chart(px.box(scope,x='Sector',y='Custom Score',color='Sector',title='Score distribution by manufacturing group'))
 elif page=='Stock Screener':
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
@@ -57,9 +66,9 @@ elif page=='Stock Screener':
   lo,hi=d[m].min(),d[m].max()
   if pd.notna(lo) and hi>lo:
    a,b=st.slider(m,float(lo),float(hi),(float(lo),float(hi))); s=s[s[m].between(a,b)]
- extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E']); out=s.sort_values('Custom Score',ascending=False)[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
+ extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E']); sort_by=st.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1); out=s.sort_values(sort_by,ascending=True)[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
- options=METRICS+['Custom Score']; mode=st.radio('Chart',['Scatter','Ranking','Distribution','Correlation'])
+ options=METRICS+['Overall Score','Overall Rank','Custom Score','Custom Rank']; mode=st.radio('Chart',['Scatter','Ranking','Distribution','Correlation'])
  x=st.selectbox('Metric',options)
  if mode=='Scatter':
     y=st.selectbox('Y metric',options,index=1); chart(px.scatter(scope,x=x,y=y,color='Sector',hover_name='Ticker'))
@@ -71,14 +80,16 @@ elif page=='Chart Playground':
   if len(ms)>1: chart(px.imshow(scope[ms].corr(method='spearman'),zmin=-1,zmax=1,color_continuous_scale='RdBu_r',text_auto='.2f'))
 elif page=='Company Analysis':
  t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company); st.write(r.Signal, ' | ',r.Sector)
- a,b,c=st.columns(3); a.metric('Custom score',f'{r["Custom Score"]:.2f}'); b.metric('Price',f'{r["Stock Price"]:.2f} {r.Currency}'); c.metric('ROIC',f'{r.ROIC:.2%}')
+ a,b,c,e=st.columns(4); a.metric('Overall Score',f'{r["Overall Score"]:.2f}'); b.metric('Overall Rank',f'{r["Overall Rank"]:.0f}' if pd.notna(r['Overall Rank']) else 'N/A'); c.metric('Custom Score',f'{r["Custom Score"]:.2f}'); e.metric('Custom Rank',f'{r["Custom Rank"]:.0f}' if pd.notna(r['Custom Rank']) else 'N/A')
+ st.caption('Overall ranks use the full universe; custom ranks follow the selected ranking basis.')
+ b,c=st.columns(2); b.metric('Price',f'{r["Stock Price"]:.2f} {r.Currency}'); c.metric('ROIC',f'{r.ROIC:.2%}')
  chart(px.bar(x=list(GROUPS),y=scores.loc[r.name].values,labels={'x':'Factor','y':'Score'},range_y=[0,100]))
  p=prices(); p=p[p.Ticker.eq(t)].sort_values('Date'); years=st.selectbox('Price history (years)',[1,2,3,4,5],index=4); p=p[p.Date>=p.Date.max()-pd.DateOffset(years=years)]; chart(px.line(p,x='Date',y='Adj Close',title='Adjusted price history'))
  f=load('historical_financials_repaired.csv'); f=f[f.Ticker.eq(t)]; freq=st.radio('Financial frequency',['yearly','quarterly']); statement=st.selectbox('Statement',f.Statement.unique()); f=f[(f.Frequency==freq)&(f.Statement==statement)].sort_values('Date'); numeric=f.select_dtypes('number').dropna(axis=1,how='all').columns.tolist(); m=st.selectbox('Financial line item',numeric) if numeric else None
  if m: chart(px.bar(f,x='Date',y=m,title=m+' (reporting currency)'))
  st.dataframe(pd.DataFrame({'Metric':METRICS,'Value':[r[m] for m in METRICS]}),hide_index=True)
 elif page=='Peer Comparison':
- ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); m=st.selectbox('Metric',METRICS); rows=d[d.Ticker.isin(ts)].copy(); rows['Group median']=rows.Sector.map(d.groupby('Sector')[m].median()); chart(px.bar(rows,x='Ticker',y=[m,'Group median'],barmode='group')); st.dataframe(rows[['Ticker','Sector']+METRICS],hide_index=True)
+ ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); m=st.selectbox('Metric',METRICS); rows=d[d.Ticker.isin(ts)].copy(); rows['Group median']=rows.Sector.map(d.groupby('Sector')[m].median()); chart(px.bar(rows,x='Ticker',y=[m,'Group median'],barmode='group')); st.dataframe(rows[['Ticker','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank']+METRICS],hide_index=True)
  if ts: chart(px.line_polar(scores.loc[rows.index].assign(Ticker=rows.Ticker).melt(id_vars='Ticker',var_name='Factor',value_name='Score'),r='Score',theta='Factor',color='Ticker',line_close=True,range_r=[0,100]))
 
 elif page=='Portfolio Builder':
@@ -96,6 +107,7 @@ elif page=='Backtesting Lab':
 else:
  st.header('Methodology')
  st.write('Percentile-based rankings across 162 manufacturing stocks using historical Yahoo Finance data.')
+ st.write('Overall Score uses fixed Balanced category weights and equal metric weights within each category, with full-universe percentiles. Overall Rank is independent of sidebar settings. Custom Score and Rank follow the selected weights and ranking basis. Both require 60% metric coverage per category and 80% weighted category coverage.')
  st.write('Rankings are relative and do not represent expected returns.')
  st.write('Financial metrics include valuation, profitability, earnings quality, growth, financial health, momentum and risk.')
  st.write('Historical performance does not guarantee future results.')
