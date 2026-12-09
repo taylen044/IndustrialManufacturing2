@@ -73,7 +73,7 @@ elif page=='Company Analysis':
  t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company); st.write(r.Signal, ' | ',r.Sector)
  a,b,c=st.columns(3); a.metric('Custom score',f'{r["Custom Score"]:.2f}'); b.metric('Price',f'{r["Stock Price"]:.2f} {r.Currency}'); c.metric('ROIC',f'{r.ROIC:.2%}')
  chart(px.bar(x=list(GROUPS),y=scores.loc[r.name].values,labels={'x':'Factor','y':'Score'},range_y=[0,100]))
- p=prices(); p=p[p.Ticker.eq(t)].sort_values('Date'); years=st.selectbox('Price history (years)',[1,2,3,5],index=3); p=p[p.Date>=p.Date.max()-pd.DateOffset(years=years)]; chart(px.line(p,x='Date',y='Adj Close',title='Adjusted price history'))
+ p=prices(); p=p[p.Ticker.eq(t)].sort_values('Date'); years=st.selectbox('Price history (years)',[1,2,3,4,5],index=3); p=p[p.Date>=p.Date.max()-pd.DateOffset(years=years)]; chart(px.line(p,x='Date',y='Adj Close',title='Adjusted price history'))
  f=load('historical_financials_repaired.csv'); f=f[f.Ticker.eq(t)]; freq=st.radio('Financial frequency',['yearly','quarterly']); statement=st.selectbox('Statement',f.Statement.unique()); f=f[(f.Frequency==freq)&(f.Statement==statement)].sort_values('Date'); numeric=f.select_dtypes('number').dropna(axis=1,how='all').columns.tolist(); m=st.selectbox('Financial line item',numeric) if numeric else None
  if m: chart(px.bar(f,x='Date',y=m,title=m+' (reporting currency)'))
  st.dataframe(pd.DataFrame({'Metric':METRICS,'Value':[r[m] for m in METRICS]}),hide_index=True)
