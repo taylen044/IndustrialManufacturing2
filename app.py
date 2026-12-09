@@ -143,10 +143,6 @@ def prices():
 if page=='Market Overview':
  a,b,c,e=st.columns(4)
  a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
- st.subheader('Investment signal distribution')
- signal_counts=scope.Signal.value_counts().reindex(list(SIGNAL_COLORS),fill_value=0).rename_axis('Signal').reset_index(name='Companies')
- chart(px.bar(signal_counts,x='Signal',y='Companies',color='Signal',color_discrete_map=SIGNAL_COLORS,text='Companies').update_layout(showlegend=False))
- st.caption('Signals use the custom percentile ranking, not forecasts of stock returns.')
  st.subheader('Leading candidates')
  st.caption('Overall rankings use the fixed baseline. Custom rankings reflect your current ranking settings.')
  for tab,score,rank in zip(st.tabs(['Overall leaders','Custom leaders']),['Overall Score','Custom Score'],['Overall Rank','Custom Rank']):
@@ -157,6 +153,10 @@ if page=='Market Overview':
     fig=px.bar(leaders,x=score,y='Ticker',color='Sector',orientation='h',hover_name='Company',title='Top 10 by '+score)
     fig.update_yaxes(categoryorder='array',categoryarray=leaders.Ticker.tolist()[::-1]); fig.update_xaxes(range=[0,100]); chart(fig)
    else: st.info('No ranked companies under the selected settings.')
+ st.subheader('Investment signal distribution')
+ signal_counts=scope.Signal.value_counts().reindex(list(SIGNAL_COLORS),fill_value=0).rename_axis('Signal').reset_index(name='Companies')
+ chart(px.bar(signal_counts,x='Signal',y='Companies',color='Signal',color_discrete_map=SIGNAL_COLORS,text='Companies').update_layout(showlegend=False))
+ st.caption('Signals use the custom percentile ranking, not forecasts of stock returns.')
  st.subheader('Manufacturing group insights')
  group=scope.groupby('Sector'); summary=group.agg(Companies=('Ticker','size'),**{'Average overall score':('Overall Score','mean'),'Average custom score':('Custom Score','mean'),'Buy signals':('Signal',lambda x:x.isin(['Buy','Strong Buy']).sum())}).reset_index()
  st.dataframe(summary.round(2),hide_index=True)
