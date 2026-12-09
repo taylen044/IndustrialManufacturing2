@@ -408,7 +408,7 @@ else:
    ('Growth','Annual Revenue Growth','Current annual revenue / prior annual revenue - 1','Higher','Year-over-year sales growth.'),
    ('Growth','Revenue CAGR','(Ending revenue / beginning revenue)^(1 / years) - 1','Higher','Compounded revenue growth.'),
    ('Growth','FCF Growth','Current FCF / prior FCF - 1','Higher','Growth in free cash flow.'),
-   ('Financial Health','Altman Z','1.2 WC/TA + 1.4 RE/TA + 3.3 EBIT/TA + 0.6 MVE/TL + Sales/TA','Higher','Manufacturing distress-risk indicator, not a default probability.'),
+   ('Financial Health','Altman Z','0.012 × X1 + 0.014 × X2 + 0.033 × X3 + 0.006 × X4 + 0.999 × X5','Higher','Manufacturing distress-risk indicator, not a default probability.'),
    ('Financial Health','Interest Coverage','EBIT / interest expense','Higher','Ability to service interest.'),
    ('Financial Health','Debt/Equity','Total debt / book equity','Lower','Financial leverage relative to equity.'),
    ('Financial Health','Net Debt/EBITDA','(Debt - cash) / EBITDA','Lower','Debt burden relative to operating earnings.'),
@@ -421,6 +421,11 @@ else:
   selected=st.selectbox('Metric category',['All']+list(GROUPS),key='method_category')
   st.dataframe(md if selected=='All' else md[md.Factor.eq(selected)],hide_index=True,use_container_width=True)
   st.download_button('Download metric reference',md.to_csv(index=False),'metric_reference.csv')
+  st.markdown('**Altman Z-Score — original manufacturing formula**')
+  st.latex(r'Z=0.012X_1+0.014X_2+0.033X_3+0.006X_4+0.999X_5')
+  st.table(pd.DataFrame([['X1','Working capital / total assets × 100'],['X2','Retained earnings / total assets × 100'],['X3','EBIT / total assets × 100'],['X4','Market value of equity / book value of total liabilities × 100'],['X5','Sales / total assets']],columns=['Variable','Definition']))
+  st.caption('X1–X4 are percentage-point inputs; X5 is a decimal ratio. The equivalent decimal-ratio coefficients are 1.2, 1.4, 3.3, 0.6 and 0.999. Higher scores generally indicate lower financial distress risk. This reference formula does not change the stored scores or verify their upstream calculation.')
+
   st.caption('FCF = operating cash flow less capital expenditures (as a positive outflow); NOPAT = net operating profit after tax; WC = working capital; TA = total assets; RE = retained earnings; MVE = market value of equity; TL = total liabilities. Negative earnings, equity or denominators can make ratios misleading.')
  with st.expander('3. Ranking methodology and factor weights'):
   st.markdown('Each metric uses stored full-universe or manufacturing-subgroup percentiles, oriented toward the preferred direction. Overall Score uses fixed Balanced weights and equal metric weights. Custom Score uses the selected factor and metric weights. The manufacturing-group filter changes the displayed universe, not the stored metric percentiles.')
