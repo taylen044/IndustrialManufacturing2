@@ -14,18 +14,24 @@ def scenario_ranks(scores, weights):
 
 def conviction(d, scope, scores, presets, threshold):
     st.subheader('Does your investment thesis survive changing priorities?')
+    st.write('The Conviction Lab tests whether a company remains an attractive long candidate when investment priorities change. A company that ranks well under many different factor weights is less dependent on one particular investment philosophy. This is a test of ranking stability, not a historical backtest.')
     st.caption('Full-universe ranks using fixed factor scores and equal metric weights within each factor. Sidebar custom weights do not affect this experiment; group filters only control which companies you can select.')
     ticker=st.selectbox('Company',sorted(scope.Ticker),key='conv_ticker')
     idx=d.index[d.Ticker.eq(ticker)][0]
     presets={**presets,'Momentum':[0,0,0,0,0,100,0]}
+    st.markdown('**1. Compare investment philosophies**')
+    st.write('Each philosophy emphasizes different financial characteristics. A lower numerical rank is better; rank 1 is the highest-ranked company.')
     ranks=scenario_ranks(scores,list(presets.values()))
     r=pd.DataFrame({'Investment philosophy':list(presets),'Rank':ranks.loc[idx].values})
     st.plotly_chart(px.bar(r.dropna(),x='Rank',y='Investment philosophy',orientation='h',text='Rank',title='Rank by investment philosophy (lower is better)').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
     st.caption('Missing bars mean insufficient factor coverage under that philosophy.')
+    st.markdown('**2. Test different factor weights**')
+    st.write('Each weight combination is a new allocation of importance across the seven factor categories. All weights add to 100%. For example, one combination may emphasize valuation while another emphasizes profitability. More combinations give a more detailed picture of ranking sensitivity, not more historical evidence.')
     a,b,c=st.columns(3)
-    n=a.selectbox('Weight combinations',[250,1000,2500],index=1)
-    spread=b.selectbox('Weight variation',['Near balanced','Broad variation','Extreme variation'])
-    top=c.slider('Top rank cutoff',1,len(d),min(20,len(d)))
+    n=a.selectbox('Weight combinations',[250,1000,2500],index=1,help='Number of alternative factor-weight allocations to test.')
+    spread=b.selectbox('Weight variation',['Near balanced','Broad variation','Extreme variation'],help='Controls how far sampled weights tend to move away from Balanced weights.')
+    top=c.slider('Top rank cutoff',1,len(d),min(20,len(d)),help='Measures how often the company ranks at or above this position; separate from the long candidate score threshold.')
+    st.caption({'Near balanced':'Near balanced: weights generally stay close to the original Balanced strategy.','Broad variation':'Broad variation: weights can differ substantially, testing a wider range of priorities.','Extreme variation':'Extreme variation: combinations often concentrate heavily on a small number of factors.'}[spread])
     rng=np.random.default_rng(42); alpha={'Near balanced':40,'Broad variation':7,'Extreme variation':1}[spread]
     w=rng.dirichlet(np.asarray(presets['Balanced'])/100*alpha,size=n)
     rr=scenario_ranks(scores,w); row=rr.loc[idx]; eligible=row.notna(); qualified=(row<=top)&eligible
@@ -36,8 +42,11 @@ def conviction(d, scope, scores, presets, threshold):
     percentile=(counts-avg.loc[idx])/(counts-1).replace(0,np.nan)*100
     percentile=percentile.where(counts.ne(1),50).where(eligible)
     robust=(percentile>=threshold).sum()/n*100
-    a,b,c,e=st.columns(4); a.metric('FORGE robustness',f'{robust:.1f}%'); b.metric(f'Top {top} frequency',f'{qualified.mean()*100:.1f}%'); c.metric('Median eligible rank',f'{row.median():.1f}' if eligible.any() else 'N/A'); e.metric('Eligible scenarios',f'{eligible.mean()*100:.1f}%')
+    st.markdown('**3. Understand your results**')
+    st.write('The FORGE Robustness Score is the percentage of all tested combinations in which the company reaches the long candidate percentile threshold. For example, qualifying in 800 of 1,000 combinations gives a score of 80%. Scenarios with insufficient data count as nonqualifying.')
+    a,b,c,e=st.columns(4); a.metric('FORGE Robustness Score',f'{robust:.1f}%'); b.metric(f'Top {top} frequency',f'{qualified.mean()*100:.1f}%'); c.metric('Median eligible rank',f'{row.median():.1f}' if eligible.any() else 'N/A'); e.metric('Eligible scenarios',f'{eligible.mean()*100:.1f}%')
     st.write(f'{ticker} qualifies as a long candidate in {robust:.1f}% of all sampled weight combinations at the sidebar threshold of {threshold}. Ineligible scenarios count as failures. This measures sensitivity to preferences, not probability of future returns.')
+    st.caption('Top rank frequency measures how often the company reaches your chosen rank cutoff. Median eligible rank is its typical rank when enough data exist. Eligible scenarios measures how often sufficient financial data are available.')
     if eligible.any():
         st.plotly_chart(px.histogram(pd.DataFrame({'Rank':row.dropna()}),x='Rank',nbins=20,title='Distribution of eligible ranks').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
         st.caption('A narrow distribution indicates a more stable rank; a wide distribution indicates sensitivity to weighting choices.')
@@ -45,7 +54,9 @@ def conviction(d, scope, scores, presets, threshold):
     st.subheader('Compare ranking stability'); st.dataframe(summary[summary.Ticker.isin(scope.Ticker)].sort_values('Top cutoff frequency (%)',ascending=False),hide_index=True,use_container_width=True)
     st.download_button('Download robustness results',summary.to_csv(index=False),'forge_robustness.csv')
     with st.expander('Method and limitations'):
-        st.write('Seeded Dirichlet sampling generates nonnegative weights summing to 100%, centered on Balanced weights. Variation controls concentration. Scores require at least 80% weighted factor coverage; underlying factor scores require 60% metric coverage. Results depend on the sampling distribution and current data snapshot. No future returns are tested here.')
+        st.write('The lab generates random factor weights around the Balanced strategy using Dirichlet sampling. Every combination adds to 100%, and a fixed random seed makes the experiment repeatable. Higher variation allows weights to move further from Balanced.')
+        st.write('A factor needs at least 60% of its metrics available. A company needs available factor scores representing at least 80% of the tested weight allocation to receive a ranking. Missing scenarios count against the Robustness Score.')
+        st.write('Results depend on the chosen variation, qualification threshold and current financial data. The lab does not test future returns or estimate the probability of investment success.')
 
 
 def factor_observations(prepared, metric, direction, start, end, horizon, frequency):
