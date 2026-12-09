@@ -134,7 +134,19 @@ elif page=='Stock Screener':
   lo,hi=d[m].min(),d[m].max()
   if pd.notna(lo) and hi>lo:
    a,b=st.slider(m,float(lo),float(hi),(float(lo),float(hi))); s=s[s[m].between(a,b)]
- extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E']); sort_by=st.selectbox('Rank by',['Overall Rank','Custom Rank'],index=1); out=s.sort_values(sort_by,ascending=True)[cols+extra]; st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
+ st.subheader('Ranking controls')
+ a,b,c=st.columns(3)
+ sort_by=a.selectbox('Rank by',['Custom Rank','Overall Rank','Custom Score','Overall Score'])
+ rank_limit=b.selectbox('Rank filter',['All ranks','Custom Rank','Overall Rank'])
+ ascending=c.selectbox('Order',['Best first','Worst first'])=='Best first'
+ if rank_limit!='All ranks':
+  limit=st.number_input('Maximum rank (e.g. 10 for top 10)',min_value=1,max_value=max(1,len(d)),value=min(10,len(d)),step=1)
+  s=s[s[rank_limit].le(limit)]
+ count=st.slider('Companies to display',1,max(2,len(d)),min(50,len(d)))
+ extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E'])
+ out=s.sort_values(sort_by,ascending=ascending if sort_by.endswith('Rank') else not ascending,na_position='last')[cols+extra].head(count)
+ st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the sidebar ranking basis and weights.')
+ st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
  st.header('Chart Playground')
  st.caption('Select individual stocks, apply financial criteria and build your own charts.')
