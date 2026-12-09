@@ -77,8 +77,10 @@ sidebar_heading('Explore the market','Navigate between screening, company resear
 page=st.sidebar.radio('Page',PAGES,format_func=lambda p: ICONS[PAGES.index(p)]+'  '+p)
 sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique()))
-sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
-threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
+sidebar_heading('Investment signals','Set percentile cutoffs for relative Buy and Sell signals.')
+threshold=st.sidebar.slider('Buy threshold',50,95,75)
+sell_threshold=st.sidebar.slider('Sell threshold',5,45,25)
+st.sidebar.caption('Strong Buy: at least the higher of 90 and Buy cutoff. Strong Sell: at most the lower of 10 and Sell cutoff.')
 def reset_weights():
  st.session_state['strategy_preset']='Balanced'
  st.session_state['ranking_basis']='Manufacturing universe'
@@ -129,7 +131,8 @@ if relative.endswith('subgroup'): d['Custom Rank']=d.groupby('Sector')['Custom S
 def pct(x):
  n=x.count(); return (x.rank()-1)/(n-1)*100 if n>1 else x.where(x.isna(),50)
 d['Custom Percentile']=d.groupby('Sector')['Custom Score'].transform(pct) if relative.endswith('subgroup') else pct(d['Custom Score'])
-d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max(90,threshold),d['Custom Percentile']>=threshold],['Insufficient data','Strong long candidate','Long candidate'],default='Not a Long Candidate')
+from research_labs import classify, SIGNAL_COLORS
+d['Signal']=classify(d['Custom Percentile'],threshold,sell_threshold)
 scope=d[d.Sector.isin(sectors)].copy()
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
@@ -139,7 +142,11 @@ def prices():
  p=load('historical_prices.csv'); p['Date']=pd.to_datetime(p.Date); return p
 if page=='Market Overview':
  a,b,c,e=st.columns(4)
- a.metric('Companies',len(scope)); b.metric('Long candidates',int(scope.Signal.isin(['Long candidate','Strong long candidate']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
+ a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
+ st.subheader('Investment signal distribution')
+ signal_counts=scope.Signal.value_counts().reindex(list(SIGNAL_COLORS),fill_value=0).rename_axis('Signal').reset_index(name='Companies')
+ chart(px.bar(signal_counts,x='Signal',y='Companies',color='Signal',color_discrete_map=SIGNAL_COLORS,text='Companies').update_layout(showlegend=False))
+ st.caption('Signals use the custom percentile ranking, not forecasts of stock returns.')
  st.subheader('Leading candidates')
  st.caption('Overall rankings use the fixed baseline. Custom rankings reflect your current ranking settings.')
  for tab,score,rank in zip(st.tabs(['Overall leaders','Custom leaders']),['Overall Score','Custom Score'],['Overall Rank','Custom Rank']):
@@ -151,7 +158,7 @@ if page=='Market Overview':
     fig.update_yaxes(categoryorder='array',categoryarray=leaders.Ticker.tolist()[::-1]); fig.update_xaxes(range=[0,100]); chart(fig)
    else: st.info('No ranked companies under the selected settings.')
  st.subheader('Manufacturing group insights')
- group=scope.groupby('Sector'); summary=group.agg(Companies=('Ticker','size'),**{'Average overall score':('Overall Score','mean'),'Average custom score':('Custom Score','mean'),'Long candidates':('Signal',lambda x:x.isin(['Long candidate','Strong long candidate']).sum())}).reset_index()
+ group=scope.groupby('Sector'); summary=group.agg(Companies=('Ticker','size'),**{'Average overall score':('Overall Score','mean'),'Average custom score':('Custom Score','mean'),'Buy signals':('Signal',lambda x:x.isin(['Buy','Strong Buy']).sum())}).reset_index()
  st.dataframe(summary.round(2),hide_index=True)
  chart(px.bar(summary.sort_values('Average overall score'),x=['Average overall score','Average custom score'],y='Sector',orientation='h',barmode='group',title='Average scores by manufacturing group',labels={'value':'Average score','variable':'Ranking model'}))
  st.caption('Group averages exclude missing scores. Custom scores may be subgroup-relative depending on your ranking basis.')
@@ -233,10 +240,10 @@ elif page=='Chart Playground':
   if mode=='Scatter':
    y=st.selectbox('Y-axis metric',options,index=options.index('ROIC'),key='cp_y'); plot=plot.dropna(subset=[y]); size=st.selectbox('Bubble size',['None']+options,key='cp_size'); size=None if size=='None' else size
    if size: plot=plot.dropna(subset=[size]); plot=plot.assign(BubbleSize=plot[size].abs()); size='BubbleSize' if plot.BubbleSize.max()>0 else None
-   fig=px.scatter(plot,x=x,y=y,color=color,size=size,hover_name='Ticker',hover_data=['Company','Overall Score','Custom Score'],title=f'{x} vs {y}')
-  elif mode=='Bar': fig=px.bar(plot,x=x,y='Ticker',color=color,orientation='h',hover_name='Company',title=x+' by company'); fig.update_yaxes(categoryorder='array',categoryarray=plot.Ticker.tolist()[::-1]); fig.update_layout(height=max(400,22*len(plot)))
-  elif mode=='Histogram': fig=px.histogram(plot,x=x,color=color,nbins=st.slider('Bins',5,50,20,key='cp_bins'))
-  else: fig=px.box(plot,x='Sector',y=x,color=color,points='all',hover_name='Ticker')
+   fig=px.scatter(plot,x=x,y=y,color=color,color_discrete_map=SIGNAL_COLORS if color=='Signal' else None,size=size,hover_name='Ticker',hover_data=['Company','Overall Score','Custom Score'],title=f'{x} vs {y}')
+  elif mode=='Bar': fig=px.bar(plot,x=x,y='Ticker',color=color,color_discrete_map=SIGNAL_COLORS if color=='Signal' else None,orientation='h',hover_name='Company',title=x+' by company'); fig.update_yaxes(categoryorder='array',categoryarray=plot.Ticker.tolist()[::-1]); fig.update_layout(height=max(400,22*len(plot)))
+  elif mode=='Histogram': fig=px.histogram(plot,x=x,color=color,color_discrete_map=SIGNAL_COLORS if color=='Signal' else None,nbins=st.slider('Bins',5,50,20,key='cp_bins'))
+  else: fig=px.box(plot,x='Sector',y=x,color=color,color_discrete_map=SIGNAL_COLORS if color=='Signal' else None,points='all',hover_name='Ticker')
   if plot.empty: st.info('No selected stocks have all required chart metrics.')
   else: chart(fig)
   st.caption(f'{len(plot)} of {len(selected)} selected stocks have the required chart data.')
@@ -264,16 +271,15 @@ elif page=='Company Analysis':
  if pd.isna(percentile):
   st.info('**Insufficient data.** A valid custom ranking could not be calculated with the selected weights and available financial data.')
  else:
-  if signal=='Strong long candidate': reason=f'The custom percentile meets the strong long candidate threshold of {strong_threshold}.'
-  elif signal=='Long candidate': reason=f'The custom percentile meets the minimum long candidate threshold of {threshold}, but is below the strong candidate threshold of {strong_threshold}.'
-  else: reason=f'The custom percentile is below the minimum long candidate threshold of {threshold}. This does not imply a short recommendation.'
+  reason=f'The company falls in the {signal} percentile band under the selected thresholds. This is a relative screening signal, not a forecast or short recommendation.'
   active_scores=scores.loc[r.name].where(pd.Series(weights).gt(0)).dropna().sort_values(ascending=False)
   detail=''
   if len(active_scores):
    detail=' Highest active factor scores: '+', '.join(f'{g} ({v:.1f}/100)' for g,v in active_scores.head(2).items())+'.'
    if len(active_scores)>2: detail+=f' Lowest active factor score: {active_scores.index[-1]} ({active_scores.iloc[-1]:.1f}/100).'
-  message=f'**{signal}.** Custom score: {r["Custom Score"]:.2f}/100; custom percentile: {percentile:.1f}/100 (minimum {threshold}; {relative.lower()}). {reason}{detail}'
-  if signal in ['Strong long candidate','Long candidate']: st.success(message)
+  message=f'**{signal}.** Custom score: {r["Custom Score"]:.2f}/100; custom percentile: {percentile:.1f}/100 (Buy cutoff {threshold}; Sell cutoff {sell_threshold}; {relative.lower()}). {reason}{detail}'
+  if signal in ['Strong Buy','Buy']: st.success(message)
+  elif signal in ['Sell','Strong Sell']: st.warning(message)
   else: st.info(message)
 
  b,c=st.columns(2); b.metric('Price',f'{r["Stock Price"]:.2f} {r.Currency}'); c.metric('ROIC',f'{r.ROIC:.2%}')
@@ -302,6 +308,7 @@ elif page=='Peer Comparison':
  ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist(),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]))
  rows=d[d.Ticker.isin(ts)].copy()
  if rows.empty: st.info('Select companies to compare.'); st.stop()
+ st.dataframe(rows[['Ticker','Signal','Custom Percentile']],hide_index=True)
  mode=st.selectbox('Comparison chart',['Grouped bar chart','Radar chart','Financial heatmap','Historical returns','Ranking comparison','Peer benchmark chart','Historical financial trends'])
  if mode in ['Grouped bar chart','Financial heatmap','Peer benchmark chart']:
   ms=st.multiselect('Financial metrics',METRICS,default=['ROIC','GPA','Annual FCF Yield'])
@@ -422,7 +429,7 @@ elif page=='Portfolio Builder':
  st.download_button('Download portfolio allocations',alloc.to_csv(index=False),'portfolio_allocations.csv'); st.download_button('Download historical performance',comp.to_csv(),'portfolio_performance.csv')
 elif page=='Conviction Lab':
  from research_labs import conviction
- conviction(d,scope,base_scores,PRESETS,threshold)
+ conviction(d,scope,base_scores,PRESETS,threshold,sell_threshold)
 elif page=='Backtesting Lab':
  from backtest_ui import show
  show()
@@ -473,7 +480,7 @@ else:
  with st.expander('Ranking system'):
   st.markdown('Each metric is ranked by percentile, with higher percentiles indicating more attractive values. Overall Score uses fixed Balanced weights; Custom Score uses your selected weights and ranking basis. Rank 1 is the highest score.')
   st.table(pd.DataFrame({'Factor':list(GROUPS),'Balanced weight (%)':PRESETS['Balanced']}))
-  st.markdown(f'**Long candidates:** at or above the {threshold}th Custom Score percentile. **Strong long candidates:** at or above the {max(90,threshold)}th percentile.')
+  st.markdown(f'**Strong Buy:** ≥ {max(90,threshold)}; **Buy:** ≥ {threshold} but below Strong Buy; **Neutral:** between {sell_threshold} and {threshold}; **Sell:** ≤ {sell_threshold} but above Strong Sell; **Strong Sell:** ≤ {min(10,sell_threshold)}. Missing scores are Insufficient Data. Signals are relative screening classifications, not trading recommendations.')
   st.caption('Missing metrics are excluded and available weights are renormalized. A factor needs 60% metric-weight coverage and a score needs 80% factor-weight coverage.')
  with st.expander('Portfolio and backtesting methodology'):
   st.markdown('**Portfolio Builder:** Compare allocations using historical returns, volatility, Sharpe ratio, beta and CAPM. Minimum variance minimizes portfolio risk; maximum Sharpe seeks the highest historical excess return per unit of risk. The efficient frontier illustrates the risk-return trade-off.')
