@@ -33,6 +33,8 @@ sidebar_heading('Explore the market','Navigate between screening, company resear
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
 sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique()))
+sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
+threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
 def reset_weights():
  st.session_state['strategy_preset']='Balanced'
  st.session_state['ranking_basis']='Manufacturing universe'
@@ -51,8 +53,8 @@ if page=='Stock Screener':
  st.header('Stock Screener')
  ranking_panel=st.expander('Build Your Own Ranking',expanded=True)
 else:
- sidebar_heading('Choose your strategy','Select an investment approach and ranking basis.')
- ranking_panel=st.sidebar.expander('Build your own ranking',expanded=True)
+ sidebar_heading('Build your own ranking','Select a strategy, ranking basis and factor weights to customize your rankings.')
+ ranking_panel=st.sidebar.expander('Customize factor weights',expanded=False)
 with ranking_panel:
  st.caption('Choose a strategy and adjust factor weights. Weights are normalized automatically; overall rankings remain fixed.')
  preset=st.selectbox('Strategy',list(PRESETS),key='strategy_preset')
@@ -79,8 +81,6 @@ if relative.endswith('subgroup'): d['Custom Rank']=d.groupby('Sector')['Custom S
 def pct(x):
  n=x.count(); return (x.rank()-1)/(n-1)*100 if n>1 else x.where(x.isna(),50)
 d['Custom Percentile']=d.groupby('Sector')['Custom Score'].transform(pct) if relative.endswith('subgroup') else pct(d['Custom Score'])
-sidebar_heading('Define long candidates','Set the minimum percentile required for a stock to qualify as a long candidate.')
-threshold=st.sidebar.slider('Long candidate minimum percentile',50,95,75)
 d['Signal']=np.select([d['Custom Percentile'].isna(),d['Custom Percentile']>=max(90,threshold),d['Custom Percentile']>=threshold],['Insufficient data','Strong long candidate','Long candidate'],default='Not a Long Candidate')
 scope=d[d.Sector.isin(sectors)].copy()
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
