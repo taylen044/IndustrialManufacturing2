@@ -80,35 +80,7 @@ elif page=='Company Analysis':
 elif page=='Peer Comparison':
  ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); m=st.selectbox('Metric',METRICS); rows=d[d.Ticker.isin(ts)].copy(); rows['Group median']=rows.Sector.map(d.groupby('Sector')[m].median()); chart(px.bar(rows,x='Ticker',y=[m,'Group median'],barmode='group')); st.dataframe(rows[['Ticker','Sector']+METRICS],hide_index=True)
  if ts: chart(px.line_polar(scores.loc[rows.index].assign(Ticker=rows.Ticker).melt(id_vars='Ticker',var_name='Factor',value_name='Score'),r='Score',theta='Factor',color='Ticker',line_close=True,range_r=[0,100]))
-elif page=='Valuation Lab':
- t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company)
- st.subheader('Discounted Cash Flow (DCF) Valuation')
- st.caption('Estimate intrinsic share value using projected free cash flows.')
- if pd.isna(r.Currency) or r.Currency!=r['Financial Currency']: st.warning('Trading and reporting currencies differ or are unknown. DCF disabled.'); st.stop()
- def val(k): return float(r[k]) if pd.notna(r[k]) else 0.0
- f=load('historical_financials_repaired.csv'); f=f[(f.Ticker==t)&(f.Frequency=='yearly')]
- inc=f[f.Statement.eq('Income Statement')][['Date','EBIT','TaxRateForCalcs']]
- cf=f[f.Statement.eq('Cash Flow')][['Date','DepreciationAndAmortization','CapitalExpenditure','ChangeInWorkingCapital']]
- annual=inc.merge(cf,on='Date').sort_values('Date').tail(1)
- valid=not annual.empty and annual.drop(columns='Date').notna().all(axis=None) and 0<=annual.TaxRateForCalcs.iloc[0]<=1 and annual.CapitalExpenditure.iloc[0]<=0
- default_fc=0.0
- if valid:
-  row=annual.iloc[0]; nopat=row.EBIT*(1-row.TaxRateForCalcs); default_fc=(nopat+row.DepreciationAndAmortization+row.CapitalExpenditure+row.ChangeInWorkingCapital)/1e6
-  a,b=st.columns(2); a.metric('Annual NOPAT',f'{nopat/1e6:,.2f}M {r.Currency}'); b.metric('Estimated annual FCFF',f'{default_fc:,.2f}M {r.Currency}')
-  st.caption(f'Fiscal year ended {row.Date}. Adjust the starting FCFF for unusual items if needed.')
- else: st.info('Latest annual FCFF inputs are incomplete or invalid. Enter a starting estimate manually.')
- with st.expander('Valuation methodology and assumptions'):
-  st.write('FCFF = NOPAT + depreciation and amortization − capital expenditures − increase in operating working capital. The cash flow statement reports CapEx and working capital changes as signed cash flows, so these are added as reported. NOPAT = EBIT × (1 − tax rate).')
-  st.write('The starting estimate uses the latest annual statements, not a normalized multi-year forecast. Verify inputs and currency against filings. DCF estimates are sensitive to assumptions.')
-  if valid: st.dataframe(annual,hide_index=True)
- fc=st.number_input('Starting FCFF (millions)',value=float(default_fc),key=f'fcff_{t}'); debt=st.number_input('Net debt (millions)',value=(val('Total Debt')-val('Total Cash'))/1e6); shares=st.number_input('Shares outstanding (millions)',min_value=0.0,value=val('Shares Outstanding')/1e6); g=st.slider('Annual growth (%)',-20.,30.,5.); wacc=st.slider('WACC (%)',3.,25.,10.); tg=st.slider('Terminal growth (%)',-2.,5.,2.); years=st.slider('Forecast years',3,10,5)
- def dcf(g,w,tg):
-  if w<=tg or shares<=0 or fc<=0:return np.nan
-  flows=fc*(1+g/100)**np.arange(1,years+1); return ((flows/(1+w/100)**np.arange(1,years+1)).sum()+flows[-1]*(1+tg/100)/((w-tg)/100)/(1+w/100)**years-debt)/shares
- fair=dcf(g,wacc,tg)
- if np.isfinite(fair):
-  a,b=st.columns(2); a.metric('Estimated value per share',f'{fair:.2f} {r.Currency}'); b.metric('Implied upside',f'{fair/val("Stock Price")-1:.2%}' if val('Stock Price')>0 else 'N/A'); ws=np.arange(wacc-2,wacc+2.1,1); gs=np.arange(tg-1,tg+1.1,.5); matrix=pd.DataFrame([[dcf(g,w,z) for z in gs] for w in ws],index=ws,columns=gs); chart(px.imshow(matrix,text_auto='.2f',labels={'x':'Terminal growth %','y':'WACC %','color':'Value'})); st.dataframe(pd.DataFrame({'Scenario':['Bear','Base','Bull'],'Value':[dcf(g-3,wacc+1,tg),fair,dcf(g+3,wacc-1,tg)]}))
- else: st.info('Enter positive FCFF and shares; WACC must exceed terminal growth.')
+
 elif page=='Portfolio Builder':
  ts=st.multiselect('Portfolio stocks',sorted(scope.Ticker),default=scope[scope.Currency.eq('USD')].sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); rf=st.slider('Risk-free rate (%)',0.,10.,3.)/100
  if ts:
