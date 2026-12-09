@@ -6,13 +6,13 @@ from pathlib import Path
 st.set_page_config(page_title='Industrial Manufacturing | Long Analysis',layout='wide')
 st.markdown('''<style>.stApp{background:#f5f3ef;color:#17243b}h1,h2,h3{color:#17243b!important}section[data-testid="stSidebar"]{background:#19243b}section[data-testid="stSidebar"] label,section[data-testid="stSidebar"] p,section[data-testid="stSidebar"] h2{color:#f5f7fc!important}div[data-testid="stMetric"]{background:white;border:1px solid #e1ddd7;border-radius:12px;padding:12px}</style>''',unsafe_allow_html=True)
 ROOT=Path(__file__).parent
-GROUPS={'Valuation':['B/M','P/E','Forward P/E','EV/EBITDA','Annual FCF Yield'],'Profitability':['GPA','ROIC','ROE','ROA','Annual Gross Margin','Operating Margin','Net Profit Margin'],'Earnings Quality':['STA','SNOA','Cash Conversion','GMgeo'],'Growth':['Annual Revenue Growth','Revenue CAGR','FCF Growth'],'Financial Health':['Altman Z','Interest Coverage','Debt/Equity','Net Debt/EBITDA'],'Momentum':['3M Return','6M Return','12M Return'],'Risk':['Volatility','Max Drawdown','Sharpe Ratio']}
+GROUPS={'Valuation':['B/M','P/E','Forward P/E','EV/EBITDA','Annual FCF Yield'],'Profitability':['GPA','ROIC','ROE','ROA','Annual Gross Margin','Operating Margin','Net Profit Margin'],'Earnings Quality':['STA','SNOA','Cash Conversion','GMgeo'],'Growth':['Annual Revenue Growth','Revenue CAGR','FCF Growth'],'Financial Health':['Altman Z','Interest Coverage','Debt/Equity','Net Debt/EBITDA'],'Momentum':['3M Return','6M Return','12M Return'],'Risk':['Volatility','Sharpe Ratio']}
 METRICS=sum(GROUPS.values(),[])
 PRESETS={'Balanced':[25,20,15,15,10,10,5],'Deep value':[50,15,15,5,10,0,5],'Growth':[10,20,10,40,5,10,5],'Quality':[15,35,25,5,15,0,5],'Low risk':[15,15,15,5,25,0,25]}
 @st.cache_data
 def load(name):
  d=pd.read_csv(ROOT/name,low_memory=False); return d[~d.Ticker.isin(['EXPE','COST'])].copy()
-d=load('universe_scored.csv'); st.sidebar.title('Research terminal')
+d=load('universe_scored.csv'); d['Metric Coverage %']=d[METRICS].notna().mean(axis=1)*100; st.sidebar.title('Research terminal')
 page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
 preset=st.sidebar.selectbox('Strategy',list(PRESETS)); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup']); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
 weights={}; scores=pd.DataFrame(index=d.index)
@@ -89,7 +89,7 @@ elif page=='Portfolio Builder':
   if w.sum()==0: st.stop()
   w=w/w.sum(); p=prices(); p=p[p.Ticker.isin(ts)].pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index().reindex(columns=ts).dropna(); years=st.slider('History (years)',1,5,3); p=p[p.index>=p.index.max()-pd.DateOffset(years=years)]; returns=p.pct_change().dropna(); pr=returns.dot(w)
   if len(pr)<2: st.warning('Insufficient common history.'); st.stop()
-  wealth=(1+pr).cumprod(); vol=pr.std()*np.sqrt(252); a,b,c,e=st.columns(4); a.metric('Annualized return',f'{wealth.iloc[-1]**(252/len(pr))-1:.2%}'); b.metric('Volatility',f'{vol:.2%}'); c.metric('Sharpe',f'{(pr.mean()-((1+rf)**(1/252)-1))*252/vol:.2f}' if vol else 'N/A'); e.metric('Max drawdown',f'{(wealth/wealth.cummax()-1).min():.2%}'); chart(px.line(wealth*100,title='Hypothetical daily rebalanced portfolio (starts near 100)')); chart(px.pie(names=ts,values=w)); chart(px.imshow(returns.corr(),text_auto='.2f',zmin=-1,zmax=1)); st.caption('Retrospective illustration using current selections; daily rebalancing, no fees or taxes. Not a historical strategy backtest.')
+  wealth=(1+pr).cumprod(); vol=pr.std()*np.sqrt(252); a,b,c=st.columns(3); a.metric('Annualized return',f'{wealth.iloc[-1]**(252/len(pr))-1:.2%}'); b.metric('Volatility',f'{vol:.2%}'); c.metric('Sharpe',f'{(pr.mean()-((1+rf)**(1/252)-1))*252/vol:.2f}' if vol else 'N/A'); chart(px.line(wealth*100,title='Hypothetical daily rebalanced portfolio (starts near 100)')); chart(px.pie(names=ts,values=w)); chart(px.imshow(returns.corr(),text_auto='.2f',zmin=-1,zmax=1)); st.caption('Retrospective illustration using current selections; daily rebalancing, no fees or taxes. Not a historical strategy backtest.')
 elif page=='Backtesting Lab':
  from backtest_ui import show
  show()

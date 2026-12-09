@@ -37,5 +37,5 @@ def run(prepared,start,end,capital,top_n,frequency,cost,weights,metric_weights=N
 def metrics(comp,capital):
  out={}
  for k,s in comp.items():
-  s=s.dropna(); r=s.pct_change().dropna(); r=pd.concat([pd.Series([s.iloc[0]/capital-1]),r],ignore_index=True); vol=r.std()*np.sqrt(252); years=(s.index[-1]-s.index[0]).days/365.25; out[k]={'Final Value ($)':s.iloc[-1],'Total Return (%)':100*(s.iloc[-1]/capital-1),'CAGR (%)':100*((s.iloc[-1]/capital)**(1/years)-1) if years else np.nan,'Volatility (%)':100*vol,'Sharpe Ratio':(r.mean()*252-.03)/vol if vol else np.nan,'Max Drawdown (%)':100*(s/s.cummax().clip(lower=capital)-1).min()}
+  s=s.dropna(); r=s.pct_change().dropna(); r=pd.concat([pd.Series([s.iloc[0]/capital-1]),r],ignore_index=True); vol=r.std()*np.sqrt(252); years=(s.index[-1]-s.index[0]).days/365.25; out[k]={'Final Value ($)':s.iloc[-1],'Total Return (%)':100*(s.iloc[-1]/capital-1),'CAGR (%)':100*((s.iloc[-1]/capital)**(1/years)-1) if years else np.nan,'Volatility (%)':100*vol,'Sharpe Ratio':(r.mean()*252-.03)/vol if vol else np.nan}
  return pd.DataFrame(out).T
