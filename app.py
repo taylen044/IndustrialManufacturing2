@@ -48,9 +48,12 @@ def reset_weights():
 for key in ['strategy_preset','ranking_basis']+[name+group for name in PRESETS for group in GROUPS]+['custom'+group for group in GROUPS]+['metric'+metric for metric in METRICS]:
  if key in st.session_state: st.session_state[key]=st.session_state[key]
 # Render the same controls in exactly one location, before computing scores.
-st.title('Industrial Manufacturing'); st.caption('Quantitative long investment research • saved financial snapshot • not live market data')
+PAGE_INTROS={'Market Overview': 'Explore the industrial manufacturing industry through an interactive financial lens. Discover leading investment candidates, compare manufacturing groups and investigate historical performance. **See how your investment preferences influence company rankings** by adjusting the financial factor weights in the sidebar.', 'Stock Screener': 'Discover potential investment opportunities by building your own financial ranking system. Adjust factor weights, customize individual financial metrics and filter companies based on your investment criteria. **Your rankings update as you experiment**, allowing you to identify companies that align with your investment strategy.', 'Chart Playground': 'Explore relationships between financial metrics through interactive visualizations. Select individual companies, apply financial criteria or choose stocks based on their overall or custom rankings. **Build your own charts** to identify trends, compare financial performance and investigate unusual companies.', 'Company Analysis': "Take a closer look at individual manufacturing companies. Explore historical stock prices, financial statements, profitability, valuation and financial health. **Investigate what drives each company's ranking** and identify its relative strengths and weaknesses.", 'Peer Comparison': 'Compare manufacturing companies side by side using financial ratios and factor scores. Evaluate how companies perform relative to their manufacturing groups and one another. **Identify competitive strengths and weaknesses** across multiple financial categories.', 'Portfolio Builder': 'Construct a hypothetical investment portfolio by selecting companies and adjusting their allocations. Explore historical returns, volatility, diversification and risk-adjusted performance. **Experiment with different portfolio weights** to understand how investment decisions affect overall portfolio performance.', 'Backtesting Lab': 'Investigate how quantitative investment strategies would have performed historically. Customize financial factor weights, portfolio size, rebalancing frequency and transaction costs. **Compare simulated investment performance against market benchmarks** to evaluate historical strategy performance.', 'Methodology': 'Understand the financial concepts and calculations behind the research platform. Explore how financial metrics, percentile rankings, factor weights and historical simulations are used to evaluate companies. **Understand what drives the results**, rather than relying solely on the rankings.'}
+st.title('Industrial Manufacturing' if page=='Market Overview' else page)
+st.markdown(PAGE_INTROS[page])
+if page=='Market Overview': st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
+elif page=='Backtesting Lab': st.caption('Historical simulations are subject to data limitations and do not guarantee future performance.')
 if page=='Stock Screener':
- st.header('Stock Screener')
  ranking_panel=st.expander('Build Your Own Ranking',expanded=True)
 else:
  sidebar_heading('Build your own ranking','Select a strategy, ranking basis and factor weights to customize your rankings.')
@@ -90,8 +93,6 @@ def choose(): return st.selectbox('Company',sorted(scope.Ticker),format_func=lam
 def prices():
  p=load('historical_prices.csv'); p['Date']=pd.to_datetime(p.Date); return p
 if page=='Market Overview':
- st.header('Market Overview')
- st.caption('Industry insights and leading opportunities across the selected manufacturing groups.')
  a,b,c,e=st.columns(4)
  a.metric('Companies',len(scope)); b.metric('Long candidates',int(scope.Signal.isin(['Long candidate','Strong long candidate']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
  st.subheader('Leading candidates')
@@ -161,8 +162,6 @@ elif page=='Stock Screener':
  st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the ranking basis and weights selected above.')
  st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
- st.header('Chart Playground')
- st.caption('Select individual stocks, apply financial criteria and build your own charts.')
  options=METRICS+['Overall Score','Overall Rank','Custom Score','Custom Rank','Metric Coverage %']
  pool=scope.copy(); pool[options]=pool[options].replace([np.inf,-np.inf],np.nan)
  with st.expander('Select and filter stocks',expanded=True):
@@ -239,7 +238,6 @@ elif page=='Backtesting Lab':
  from backtest_ui import show
  show()
 else:
- st.header('Methodology')
  st.write('Percentile-based rankings across 162 manufacturing stocks using historical Yahoo Finance data.')
  st.write('Overall Score uses fixed Balanced category weights and equal metric weights within each category, with full-universe percentiles. Overall Rank is independent of sidebar settings. Custom Score and Rank follow the selected weights and ranking basis. Both require 60% metric coverage per category and 80% weighted category coverage.')
  st.write('Rankings are relative and do not represent expected returns.')
