@@ -254,8 +254,44 @@ elif page=='Company Analysis':
  if m: chart(px.bar(f,x='Date',y=m,title=m+' (reporting currency)'))
  st.dataframe(pd.DataFrame({'Metric':METRICS,'Value':[r[m] for m in METRICS]}),hide_index=True)
 elif page=='Peer Comparison':
- ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); m=st.selectbox('Metric',METRICS); rows=d[d.Ticker.isin(ts)].copy(); rows['Group median']=rows.Sector.map(d.groupby('Sector')[m].median()); chart(px.bar(rows,x='Ticker',y=[m,'Group median'],barmode='group')); st.dataframe(rows[['Ticker','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank']+METRICS],hide_index=True)
- if ts: chart(px.line_polar(scores.loc[rows.index].assign(Ticker=rows.Ticker).melt(id_vars='Ticker',var_name='Factor',value_name='Score'),r='Score',theta='Factor',color='Ticker',line_close=True,range_r=[0,100]))
+ ts=st.multiselect('Companies',sorted(scope.Ticker),default=scope.sort_values('Custom Score',ascending=False).Ticker.head(3).tolist(),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]))
+ rows=d[d.Ticker.isin(ts)].copy()
+ if rows.empty: st.info('Select companies to compare.'); st.stop()
+ mode=st.selectbox('Comparison chart',['Grouped bar chart','Radar chart','Financial heatmap','Historical returns','Ranking comparison','Peer benchmark chart','Historical financial trends'])
+ if mode in ['Grouped bar chart','Financial heatmap','Peer benchmark chart']:
+  ms=st.multiselect('Financial metrics',METRICS,default=['ROIC','GPA','Annual FCF Yield'])
+  basis=st.radio('Display values',['Overall percentiles','Manufacturing group percentiles','Raw values'],horizontal=True,index=0)
+  suf={'Overall percentiles':' Percentile','Manufacturing group percentiles':' Industry Percentile','Raw values':''}[basis]
+  if ms:
+   vals=rows.set_index('Ticker')[[m+suf for m in ms]].copy(); vals.columns=ms
+   vals=vals.replace([np.inf,-np.inf],np.nan)
+   if not suf: st.caption('Raw metrics may have different units and scales. Use percentiles for a common scale.')
+   if mode=='Financial heatmap':
+    chart(px.imshow(vals,text_auto='.2f',aspect='auto',**({'zmin':0,'zmax':100} if suf else {})))
+   elif mode=='Grouped bar chart':
+    chart(px.bar(vals.reset_index().melt(id_vars='Ticker',var_name='Metric',value_name='Value'),x='Metric',y='Value',color='Ticker',barmode='group'))
+   else:
+    m=st.selectbox('Benchmark metric',ms); benchmark=rows[['Ticker','Sector']].copy(); benchmark['Company value']=rows[m+suf]; benchmark['Group median']=rows.Sector.map(d.groupby('Sector')[m+suf].median()); chart(px.bar(benchmark,x='Ticker',y=['Company value','Group median'],barmode='group',title=m+' versus manufacturing group median')); st.caption('Group medians use the full saved manufacturing universe.')
+  else: st.info('Select at least one financial metric.')
+ elif mode=='Radar chart':
+  factor_basis=st.radio('Factor scores',['Custom','Overall'],horizontal=True); fs=scores if factor_basis=='Custom' else base_scores
+  chart(px.line_polar(fs.loc[rows.index].assign(Ticker=rows.Ticker).melt(id_vars='Ticker',var_name='Factor',value_name='Score'),r='Score',theta='Factor',color='Ticker',line_close=True,range_r=[0,100]))
+ elif mode=='Ranking comparison':
+  kind=st.radio('Compare',['Scores','Ranks'],horizontal=True); fields=['Overall Score','Custom Score'] if kind=='Scores' else ['Overall Rank','Custom Rank']; chart(px.bar(rows,x='Ticker',y=fields,barmode='group')); st.caption('Lower ranks are better. Custom ranks may be within separate manufacturing groups depending on the ranking basis.')
+ elif mode=='Historical returns':
+  years=st.slider('History (years)',1,5,3); p=prices(); p=p[p.Ticker.isin(ts)].pivot_table(index='Date',columns='Ticker',values='Adj Close').sort_index(); p=p.loc[p.index>=p.index.max()-pd.DateOffset(years=years)].dropna()
+  if len(p)>1: chart(px.line((p/p.iloc[0]-1)*100,labels={'value':'Cumulative return (%)','variable':'Ticker'},title='Adjusted price returns from common start')); st.caption('Returns use local trading currencies, without currency conversion, and common available trading dates.')
+  else: st.info('Insufficient common price history.')
+ else:
+  f=load('historical_financials_repaired.csv'); f=f[f.Ticker.isin(ts)]; freq=st.radio('Financial frequency',['yearly','quarterly']); f=f[f.Frequency.eq(freq)]; statements=sorted(f.Statement.dropna().unique())
+  if statements:
+   statement=st.selectbox('Statement',statements); f=f[f.Statement.eq(statement)].copy(); numeric=f.select_dtypes('number').dropna(axis=1,how='all').columns.tolist()
+   if numeric:
+    m=st.selectbox('Financial line item',numeric,index=numeric.index('TotalRevenue') if 'TotalRevenue' in numeric else 0); f['Date']=pd.to_datetime(f.Date); chart(px.line(f.sort_values('Date'),x='Date',y=m,color='Ticker',markers=True)); st.caption('Values are in each company’s reporting currency; no currency conversion is applied.')
+   else: st.info('No numeric financial data available.')
+  else: st.info('No financial statements available for this selection.')
+ st.subheader('Peer comparison table')
+ display=st.multiselect('Table metrics',METRICS,default=METRICS); st.dataframe(rows[['Ticker','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank']+display],hide_index=True)
 
 elif page=='Portfolio Builder':
  ts=st.multiselect('Portfolio stocks',sorted(scope.Ticker),default=scope[scope.Currency.eq('USD')].sort_values('Custom Score',ascending=False).Ticker.head(3).tolist()); rf=st.slider('Risk-free rate (%)',0.,10.,3.)/100
