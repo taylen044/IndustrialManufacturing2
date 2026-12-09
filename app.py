@@ -13,7 +13,7 @@ PRESETS={'Balanced':[25,20,15,15,10,10,5],'Deep value':[50,15,15,5,10,0,5],'Grow
 def load(name):
  d=pd.read_csv(ROOT/name,low_memory=False); return d[~d.Ticker.isin(['EXPE','COST'])].copy()
 d=load('universe_scored.csv'); st.sidebar.title('Research terminal')
-page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Valuation Lab','Portfolio Builder','Backtesting Lab','Methodology'])
+page=st.sidebar.radio('Page',['Market Overview','Stock Screener','Chart Playground','Company Analysis','Peer Comparison','Portfolio Builder','Backtesting Lab','Methodology'])
 preset=st.sidebar.selectbox('Strategy',list(PRESETS)); relative=st.sidebar.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup']); suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
 weights={}; scores=pd.DataFrame(index=d.index)
 with st.sidebar.expander('Customize factor weights',expanded=True):
