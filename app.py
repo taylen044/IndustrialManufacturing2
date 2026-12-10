@@ -98,9 +98,10 @@ PAGE_INTROS={'Market Overview': 'Explore the industrial manufacturing industry t
 PAGE_INTROS['Conviction Lab']='Stress-test company rankings across different investment philosophies and sampled factor weights. **Explore whether a company remains attractive when your assumptions change.**'
 page_banner(page)
 st.markdown(PAGE_INTROS[page])
-if page=='Market Overview': st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
+if page in ['Market Overview','Stock Screener']: st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
 elif page=='Backtesting Lab': st.caption('Historical simulations are subject to data limitations and do not guarantee future performance.')
 if page=='Stock Screener':
+ screener_summary=st.container()
  ranking_panel=st.expander('Build Your Own Ranking',expanded=True)
 else:
  sidebar_heading('Build your own ranking','Select a strategy, ranking basis and factor weights to customize your rankings.')
@@ -193,6 +194,9 @@ if page=='Market Overview':
   else: st.info('No companies have complete price history for this period.')
  else: st.info('No USD price history for the selected groups.')
 elif page=='Stock Screener':
+ with screener_summary:
+  a,b,c,e=st.columns(4)
+  a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
  sig=st.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique())); s=s[s.Signal.isin(sig)]
  coverage=st.slider('Minimum metric coverage (%)',0,100,70); s=s[s['Metric Coverage %']>=coverage]
