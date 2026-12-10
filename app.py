@@ -214,12 +214,8 @@ if page=='Market Overview':
   else: st.info('No companies have complete price history for this period.')
  else: st.info('No USD price history for the selected groups.')
 elif page=='Stock Screener':
- with screener_summary:
-  a,b,c,e=st.columns(4)
-  a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
-  buy_change_caption()
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
- sig=st.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique())); s=s[s.Signal.isin(sig)]
+ sig=st.multiselect('Signals',list(SIGNAL_COLORS),default=list(SIGNAL_COLORS)); s=s[s.Signal.isin(sig)]
  coverage=st.slider('Minimum metric coverage (%)',0,100,70); s=s[s['Metric Coverage %']>=coverage]
  for m in st.multiselect('Financial filters',METRICS):
   lo,hi=d[m].min(),d[m].max()
@@ -236,6 +232,10 @@ elif page=='Stock Screener':
  count=st.slider('Companies to display',1,max(2,len(d)),min(50,len(d)))
  extra=st.multiselect('Display metrics',METRICS,default=['ROIC','Annual FCF Yield','P/E'])
  out=s.sort_values(sort_by,ascending=ascending if sort_by.endswith('Rank') else not ascending,na_position='last')[cols+extra].head(count)
+ with screener_summary:
+  a,b,c,e=st.columns(4)
+  a.metric('Companies',len(out)); b.metric('Buy signals',int(out.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{out["Overall Score"].mean():.2f}' if out['Overall Score'].notna().any() else 'N/A'); e.metric('Average custom score',f'{out["Custom Score"].mean():.2f}' if out['Custom Score'].notna().any() else 'N/A')
+  st.caption(f'Summary of the {len(out)} displayed companies, after all filters and display limits. Buy signals use the current custom ranking; ranks remain relative to the selected ranking basis.')
  st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the ranking basis and weights selected above.')
  st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
