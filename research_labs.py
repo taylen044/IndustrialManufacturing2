@@ -23,7 +23,7 @@ def scenario_ranks(scores, weights):
 
 def conviction(d, scope, scores, presets, threshold, sell_threshold):
     st.subheader('Does your investment thesis survive changing priorities?')
-    st.write('The Conviction Lab tests whether a company remains an attractive Buy candidate when investment priorities change. A company that ranks well under many different factor weights is less dependent on one particular investment philosophy. This is a test of ranking stability, not a historical backtest.')
+    st.write('The Factor Intelligence tests whether a company remains an attractive Buy candidate when investment priorities change. A company that ranks well under many different factor weights is less dependent on one particular investment philosophy. This is a test of ranking stability, not a historical backtest.')
     st.caption('Full-universe ranks using fixed factor scores and equal metric weights within each factor. Sidebar custom weights do not affect this experiment; group filters only control which companies you can select.')
     ticker=st.selectbox('Company',sorted(scope.Ticker),format_func=lambda t:t+' - '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]),key='conv_ticker')
     idx=d.index[d.Ticker.eq(ticker)][0]
