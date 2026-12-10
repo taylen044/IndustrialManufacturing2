@@ -85,45 +85,55 @@ def reset_weights():
  st.session_state['strategy_preset']='Balanced'
  st.session_state['ranking_basis']='Manufacturing universe'
  for name, defaults in PRESETS.items():
-  for i, group in enumerate(GROUPS):
-   st.session_state[name+group]=defaults[i]
+  for i, group in enumerate(GROUPS): st.session_state[name+group]=defaults[i]
  for group, metrics in GROUPS.items():
   st.session_state['custom'+group]=False
   for metric in metrics: st.session_state['metric'+metric]=5
-# Preserve ranking widget values when moving between pages.
-for key in ['strategy_preset','ranking_basis']+[name+group for name in PRESETS for group in GROUPS]+['custom'+group for group in GROUPS]+['metric'+metric for metric in METRICS]:
- if key in st.session_state: st.session_state[key]=st.session_state[key]
-# Render the same controls in exactly one location, before computing scores.
+
+def shared_widget(widget, label, key, default, location, *args, **kwargs):
+ # Canonical values are independent of widget lifecycle and shared by both panels.
+ if key not in st.session_state: st.session_state[key]=default
+ widget_key=location+'__'+key
+ st.session_state[widget_key]=st.session_state[key]
+ def sync(): st.session_state[key]=st.session_state[widget_key]
+ return widget(label,*args,key=widget_key,on_change=sync,**kwargs)
+
+def ranking_controls(location):
+ st.caption('Choose a strategy and adjust factor weights. Weights are normalized automatically; overall rankings remain fixed. Both ranking panels stay synchronized.')
+ preset=shared_widget(st.selectbox,'Strategy','strategy_preset','Balanced',location,list(PRESETS))
+ relative=shared_widget(st.radio,'Ranking basis','ranking_basis','Manufacturing universe',location,['Manufacturing universe','Manufacturing subgroup'])
+ weights={}; metric_weights={}
+ factor_columns=st.columns(2) if location=='main' else [st.container()]
+ for i,(group,metrics) in enumerate(GROUPS.items()):
+  with factor_columns[i%len(factor_columns)]:
+   weights[group]=shared_widget(st.slider,group,preset+group,PRESETS[preset][i],location,0,100,step=5)
+   mw={m:1 for m in metrics}
+   if shared_widget(st.checkbox,'Customize '+group,'custom'+group,False,location):
+    mw={m:shared_widget(st.slider,m,'metric'+m,5,location,0,10,step=1) for m in metrics}
+   metric_weights[group]=mw
+ st.button('Reset to Default Weights',key=location+'__reset',on_click=reset_weights,use_container_width=True)
+ return relative,weights,metric_weights
 PAGE_INTROS={'Market Overview': 'Explore the industrial manufacturing industry through an interactive financial lens. Discover leading investment candidates, compare manufacturing groups and investigate historical performance. **See how your investment preferences influence company rankings** by adjusting the financial factor weights in the sidebar.', 'Stock Screener': 'Discover potential investment opportunities by building your own financial ranking system. Adjust factor weights, customize individual financial metrics and filter companies based on your investment criteria. **Your rankings update as you experiment**, allowing you to identify companies that align with your investment strategy.', 'Chart Playground': 'Explore relationships between financial metrics through interactive visualizations. Select individual companies, apply financial criteria or choose stocks based on their overall or custom rankings. **Build your own charts** to identify trends, compare financial performance and investigate unusual companies.', 'Company Analysis': "Take a closer look at individual manufacturing companies. Explore historical stock prices, financial statements, profitability, valuation and financial health. **Investigate what drives each company's ranking** and identify its relative strengths and weaknesses.", 'Peer Comparison': 'Compare manufacturing companies side by side using financial ratios and factor scores. Evaluate how companies perform relative to their manufacturing groups and one another. **Identify competitive strengths and weaknesses** across multiple financial categories.', 'Portfolio Builder': 'Construct a hypothetical investment portfolio by selecting companies and adjusting their allocations. Explore historical returns, volatility, diversification and risk-adjusted performance. **Experiment with different portfolio weights** to understand how investment decisions affect overall portfolio performance.', 'Backtesting Lab': 'Investigate how quantitative investment strategies would have performed historically. Customize financial factor weights, portfolio size, rebalancing frequency and transaction costs. **Compare simulated investment performance against market benchmarks** to evaluate historical strategy performance.', 'Methodology': 'Understand the financial concepts and calculations behind the research platform. Explore how financial metrics, percentile rankings, factor weights and historical simulations are used to evaluate companies. **Understand what drives the results**, rather than relying solely on the rankings.'}
 PAGE_INTROS['Conviction Lab']='Stress-test company rankings across different investment philosophies and sampled factor weights. **Explore whether a company remains attractive when your assumptions change.**'
 page_banner(page)
 st.markdown(PAGE_INTROS[page])
 if page in ['Market Overview','Stock Screener']: st.caption('Educational stock analysis based on historical financial data. Scores are relative to the selected ranking universe, not forecasts or investment advice.')
 elif page=='Backtesting Lab': st.caption('Historical simulations are subject to data limitations and do not guarantee future performance.')
+sidebar_heading('Build your own ranking','Select a strategy, ranking basis and factor weights to customize your rankings.')
+with st.sidebar.expander('Customize factor weights',expanded=True):
+ relative,weights,metric_weights=ranking_controls('sidebar')
 if page=='Stock Screener':
  screener_summary=st.container()
- ranking_panel=st.expander('Build Your Own Ranking',expanded=True)
-else:
- sidebar_heading('Build your own ranking','Select a strategy, ranking basis and factor weights to customize your rankings.')
- ranking_panel=st.sidebar.expander('Customize factor weights',expanded=False)
-with ranking_panel:
- st.caption('Choose a strategy and adjust factor weights. Weights are normalized automatically; overall rankings remain fixed.')
- preset=st.selectbox('Strategy',list(PRESETS),key='strategy_preset')
- relative=st.radio('Ranking basis',['Manufacturing universe','Manufacturing subgroup'],key='ranking_basis')
- suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
- weights={}; scores=pd.DataFrame(index=d.index)
- factor_columns=st.columns(2) if page=='Stock Screener' else [st.container()]
- for i,(group,metrics) in enumerate(GROUPS.items()):
-  with factor_columns[i%len(factor_columns)]:
-   weights[group]=st.slider(group,0,100,PRESETS[preset][i],5,key=preset+group)
-   mw={m:1 for m in metrics}
-   if st.checkbox('Customize '+group,key='custom'+group):
-    mw={m:st.slider(m,0,10,5,key='metric'+m) for m in metrics}
-  active=[m for m in metrics if mw[m]>0]; cols=[m+suffix for m in active]
-  if not cols: scores[group]=np.nan; continue
-  a=d[cols]; w=np.array([mw[m] for m in active]); den=a.notna().mul(w).sum(axis=1)
-  scores[group]=(a.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/w.sum()>=.6)
- st.button('Reset to Default Weights',on_click=reset_weights,use_container_width=True)
+ with st.expander('Build Your Own Ranking',expanded=True):
+  relative,weights,metric_weights=ranking_controls('main')
+suffix=' Industry Percentile' if relative.endswith('subgroup') else ' Percentile'
+scores=pd.DataFrame(index=d.index)
+for group,metrics in GROUPS.items():
+ mw=metric_weights[group]
+ active=[m for m in metrics if mw[m]>0]; cols=[m+suffix for m in active]
+ if not cols: scores[group]=np.nan; continue
+ a=d[cols]; w=np.array([mw[m] for m in active]); den=a.notna().mul(w).sum(axis=1)
+ scores[group]=(a.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/w.sum()>=.6)
 w=pd.Series(weights); den=scores.notna().mul(w).sum(axis=1)
 d['Custom Score']=(scores.fillna(0).mul(w).sum(axis=1)/den.replace(0,np.nan)).where(den/max(w.sum(),1)>=.8)
 if not w.sum(): st.sidebar.warning('Select at least one positive weight.')
@@ -136,6 +146,15 @@ from research_labs import classify, SIGNAL_COLORS
 d['Signal']=classify(d['Custom Percentile'],threshold,sell_threshold)
 scope=d[d.Sector.isin(sectors)].copy()
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
+# Compare current Buy membership with the fixed Balanced full-universe baseline,
+# using the same current signal thresholds and selected manufacturing groups.
+baseline_signal=classify(pct(d['Overall Score']),threshold,sell_threshold)
+baseline_buy=pd.Series(baseline_signal,index=d.index).loc[scope.index].isin(['Buy','Strong Buy'])
+current_buy=scope.Signal.isin(['Buy','Strong Buy'])
+entered=int((current_buy & ~baseline_buy).sum()); exited=int((baseline_buy & ~current_buy).sum())
+def buy_change_caption():
+ st.caption(f'Buy membership vs. default Balanced universe ranking: {entered} entered · {exited} left. Percentile cutoffs can keep the total Buy count stable even when the companies change.')
+
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
 def chart(fig): st.plotly_chart(fig,use_container_width=True,theme=None)
 def choose(): return st.selectbox('Company',sorted(scope.Ticker),format_func=lambda t:t+' — '+str(d.loc[d.Ticker.eq(t),'Company'].iloc[0]))
@@ -144,6 +163,7 @@ def prices():
 if page=='Market Overview':
  a,b,c,e=st.columns(4)
  a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
+ buy_change_caption()
  st.subheader('Leading candidates')
  st.caption('Overall rankings use the fixed baseline. Custom rankings reflect your current ranking settings.')
  for tab,score,rank in zip(st.tabs(['Overall leaders','Custom leaders']),['Overall Score','Custom Score'],['Overall Rank','Custom Rank']):
@@ -197,6 +217,7 @@ elif page=='Stock Screener':
  with screener_summary:
   a,b,c,e=st.columns(4)
   a.metric('Companies',len(scope)); b.metric('Buy signals',int(scope.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{scope["Overall Score"].mean():.2f}'); e.metric('Average custom score',f'{scope["Custom Score"].mean():.2f}')
+  buy_change_caption()
  q=st.text_input('Search ticker or company'); s=scope[scope.Ticker.str.contains(q,case=False,regex=False)|scope.Company.str.contains(q,case=False,regex=False)]
  sig=st.multiselect('Signals',sorted(d.Signal.unique()),default=sorted(d.Signal.unique())); s=s[s.Signal.isin(sig)]
  coverage=st.slider('Minimum metric coverage (%)',0,100,70); s=s[s['Metric Coverage %']>=coverage]
