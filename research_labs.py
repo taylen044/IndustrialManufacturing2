@@ -6,16 +6,19 @@ import streamlit as st
 
 SIGNAL_COLORS={'Strong Buy':'#176B45','Buy':'#42966D','Neutral':'#929BA3','Sell':'#C46A60','Strong Sell':'#A82D35','Insufficient Data':'#64748B'}
 
-def classify(percentile, buy, sell):
-    return np.select([pd.isna(percentile),percentile>=max(90,buy),percentile>=buy,percentile<=min(10,sell),percentile<=sell],['Insufficient Data','Strong Buy','Buy','Strong Sell','Sell'],default='Neutral')
+def classify(score, buy, sell):
+    return np.select([pd.isna(score),score>=max(80,buy),score>=buy,score<=min(20,sell),score<=sell],['Insufficient Data','Strong Buy','Buy','Strong Sell','Sell'],default='Neutral')
 
 
-def scenario_ranks(scores, weights):
+def scenario_scores(scores, weights):
     a=scores.to_numpy(float); w=np.asarray(weights,float)
     valid=np.isfinite(a); den=valid.astype(float)@w.T
     num=np.nan_to_num(a,nan=0)@w.T
     result=np.divide(num,den,out=np.full_like(num,np.nan),where=(den>0)&(den>=.8*w.sum(axis=1)))
-    return pd.DataFrame(result,index=scores.index).rank(ascending=False,method='min')
+    return pd.DataFrame(result,index=scores.index)
+
+def scenario_ranks(scores, weights):
+    return scenario_scores(scores, weights).rank(ascending=False,method='min')
 
 
 def conviction(d, scope, scores, presets, threshold, sell_threshold):
@@ -36,28 +39,28 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     a,b,c=st.columns(3)
     n=a.selectbox('Weight combinations',[250,1000,2500],index=1,help='Number of alternative factor-weight allocations to test.')
     spread=b.selectbox('Weight variation',['Near balanced','Broad variation','Extreme variation'],help='Controls how far sampled weights tend to move away from Balanced weights.')
-    top=c.slider('Top rank cutoff',1,len(d),min(20,len(d)),help='Measures how often the company ranks at or above this position; separate from the Buy percentile threshold.')
+    top=c.slider('Top rank cutoff',1,len(d),min(20,len(d)),help='Measures how often the company ranks at or above this position; separate from the Buy score threshold.')
     st.caption({'Near balanced':'Near balanced: weights generally stay close to the original Balanced strategy.','Broad variation':'Broad variation: weights can differ substantially, testing a wider range of priorities.','Extreme variation':'Extreme variation: combinations often concentrate heavily on a small number of factors.'}[spread])
     rng=np.random.default_rng(42); alpha={'Near balanced':40,'Broad variation':7,'Extreme variation':1}[spread]
     w=rng.dirichlet(np.asarray(presets['Balanced'])/100*alpha,size=n)
-    rr=scenario_ranks(scores,w); row=rr.loc[idx]; eligible=row.notna(); qualified=(row<=top)&eligible
+    sim_scores=scenario_scores(scores,w); rr=sim_scores.rank(ascending=False,method="min"); row=rr.loc[idx]; eligible=row.notna(); qualified=(row<=top)&eligible
     # Candidate percentile follows the main app's average-tie percentile convention.
     counts=rr.notna().sum(axis=0)
     # Average tied ranks can be recovered by ranking the minimum ranks again.
     avg=rr.rank(axis=0,ascending=True,method='average')
     percentile=(counts-avg.loc[idx])/(counts-1).replace(0,np.nan)*100
     percentile=percentile.where(counts.ne(1),50).where(eligible)
-    signals=classify(percentile,threshold,sell_threshold)
+    signals=classify(sim_scores.loc[idx],threshold,sell_threshold)
     robust=np.isin(signals,['Buy','Strong Buy']).mean()*100
     st.markdown('**3. Understand your results**')
     st.write('The FORGE Robustness Score is the percentage of all tested combinations in which the company receives a Buy or Strong Buy signal. For example, qualifying in 800 of 1,000 combinations gives a score of 80%. Scenarios with insufficient data count as nonqualifying.')
     a,b,c,e=st.columns(4); a.metric('FORGE Robustness Score',f'{robust:.1f}%'); b.metric(f'Top {top} frequency',f'{qualified.mean()*100:.1f}%'); c.metric('Median eligible rank',f'{row.median():.1f}' if eligible.any() else 'N/A'); e.metric('Eligible scenarios',f'{eligible.mean()*100:.1f}%')
-    st.write(f'{ticker} receives a Buy or Strong Buy signal in {robust:.1f}% of all sampled weight combinations at the sidebar Buy threshold of {threshold}. Ineligible scenarios count as failures. This measures sensitivity to preferences, not probability of future returns.')
+    st.write(f'{ticker} receives a Buy or Strong Buy signal in {robust:.1f}% of all sampled weight combinations at the sidebar Buy score threshold of {threshold}. Ineligible scenarios count as failures. This measures sensitivity to preferences, not probability of future returns.')
     st.caption('Top rank frequency measures how often the company reaches your chosen rank cutoff. Median eligible rank is its typical rank when enough data exist. Eligible scenarios measures how often sufficient financial data are available.')
     breakdown=pd.Series(signals).value_counts().reindex(list(SIGNAL_COLORS),fill_value=0).rename_axis('Signal').reset_index(name='Combinations')
     breakdown['Frequency (%)']=breakdown['Combinations']/n*100
     st.plotly_chart(px.bar(breakdown,x='Signal',y='Frequency (%)',color='Signal',color_discrete_map=SIGNAL_COLORS,text_auto='.1f',title='Investment signal frequency across all combinations').update_layout(showlegend=False).update_yaxes(range=[0,100]),theme=None,use_container_width=True)
-    st.caption(f'Buy cutoff: {threshold}; Sell cutoff: {sell_threshold}. Strong Buy and Strong Sell use the same rules as the main screener. Missing scenarios remain visible and count against robustness.')
+    st.caption(f'Custom Score Buy cutoff: {threshold}; Sell cutoff: {sell_threshold}. Strong Buy and Strong Sell use the same rules as the main screener. Missing scenarios remain visible and count against robustness.')
     if eligible.any():
         st.plotly_chart(px.histogram(pd.DataFrame({'Rank':row.dropna()}),x='Rank',nbins=20,title='Distribution of eligible ranks').update_xaxes(range=[0,len(d)+1]),theme=None,use_container_width=True)
         st.caption('A narrow distribution indicates a more stable rank; a wide distribution indicates sensitivity to weighting choices.')
@@ -68,10 +71,7 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     combinations.insert(0,'Combination',np.arange(1,n+1))
     combinations['Rank']=row.to_numpy()
     combinations['Percentile']=percentile.to_numpy()
-    a_scores=scores.loc[idx].to_numpy(float)
-    valid=np.isfinite(a_scores)
-    denom=w@valid.astype(float)
-    combinations['Score']=np.divide(w@np.where(valid,a_scores,0),denom,out=np.full(n,np.nan),where=(denom>0)&(denom>=.8*w.sum(axis=1)))
+    combinations['Score']=sim_scores.loc[idx].to_numpy()
     combinations['Signal']=signals
     present=[label for label in SIGNAL_COLORS if label in set(signals)]
     st.markdown('**Average factor weights by signal**')
@@ -112,9 +112,7 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     st.dataframe(display.round(2),hide_index=True,use_container_width=True)
     st.download_button('Download selected weight combinations',display.to_csv(index=False),f'{ticker}_weight_combinations.csv',key='conv_driver_download')
     summary=pd.DataFrame({'Ticker':d.Ticker,'Company':d.Company,'Top cutoff frequency (%)':rr.le(top).mean(axis=1)*100,'Median eligible rank':rr.median(axis=1),'Eligible scenarios (%)':rr.notna().mean(axis=1)*100})
-    all_pct=avg.rsub(counts,axis=1).div((counts-1).replace(0,np.nan),axis=1)*100
-    all_pct=all_pct.mask(rr.notna() & (counts==1),50)
-    all_signals=classify(all_pct,threshold,sell_threshold)
+    all_signals=classify(sim_scores,threshold,sell_threshold)
     for label in SIGNAL_COLORS:
         summary[label+' frequency (%)']=(all_signals==label).mean(axis=1)*100
     summary['FORGE Robustness Score (%)']=summary['Buy frequency (%)']+summary['Strong Buy frequency (%)']
@@ -123,7 +121,7 @@ def conviction(d, scope, scores, presets, threshold, sell_threshold):
     with st.expander('Method and limitations'):
         st.write('The lab generates random factor weights around the Balanced strategy using Dirichlet sampling. Every combination adds to 100%, and a fixed random seed makes the experiment repeatable. Higher variation allows weights to move further from Balanced.')
         st.write('A factor needs at least 60% of its metrics available. A company needs available factor scores representing at least 80% of the tested weight allocation to receive a ranking. Missing scenarios count against the Robustness Score.')
-        st.write('Results depend on the chosen variation, qualification threshold and current financial data. The lab does not test future returns or estimate the probability of investment success.')
+        st.write('Signals use the simulated weighted score, not the rank percentile. Results depend on the chosen variation, score thresholds and current financial data. The lab does not test future returns or estimate the probability of investment success.')
 
 
 def factor_observations(prepared, metric, direction, start, end, horizon, frequency):

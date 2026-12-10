@@ -77,10 +77,10 @@ sidebar_heading('Explore the market','Navigate between screening, company resear
 page=st.sidebar.radio('Page',PAGES,format_func=lambda p: ICONS[PAGES.index(p)]+'  '+p)
 sidebar_heading('Filter the universe','Choose which manufacturing groups to include in your research.')
 sectors=st.sidebar.multiselect('Manufacturing groups',sorted(d.Sector.unique()),default=sorted(d.Sector.unique()))
-sidebar_heading('Investment signals','Set percentile cutoffs for relative Buy and Sell signals.')
-threshold=st.sidebar.slider('Buy threshold',50,95,75)
-sell_threshold=st.sidebar.slider('Sell threshold',5,45,25)
-st.sidebar.caption('Strong Buy: at least the higher of 90 and Buy cutoff. Strong Sell: at most the lower of 10 and Sell cutoff.')
+sidebar_heading('Investment signals','Set Custom Score cutoffs for Buy and Sell signals (0–100).')
+threshold=st.sidebar.slider('Buy score threshold',50,95,65)
+sell_threshold=st.sidebar.slider('Sell score threshold',5,45,35)
+st.sidebar.caption('Strong Buy: at least the higher of 80 and Buy cutoff. Strong Sell: at most the lower of 20 and Sell cutoff.')
 def reset_weights():
  st.session_state['strategy_preset']='Balanced'
  st.session_state['ranking_basis']='Manufacturing universe'
@@ -143,17 +143,17 @@ def pct(x):
  n=x.count(); return (x.rank()-1)/(n-1)*100 if n>1 else x.where(x.isna(),50)
 d['Custom Percentile']=d.groupby('Sector')['Custom Score'].transform(pct) if relative.endswith('subgroup') else pct(d['Custom Score'])
 from research_labs import classify, SIGNAL_COLORS
-d['Signal']=classify(d['Custom Percentile'],threshold,sell_threshold)
+d['Signal']=classify(d['Custom Score'],threshold,sell_threshold)
 scope=d[d.Sector.isin(sectors)].copy()
 if scope.empty: st.warning('Select a manufacturing group.'); st.stop()
 # Compare current Buy membership with the fixed Balanced full-universe baseline,
 # using the same current signal thresholds and selected manufacturing groups.
-baseline_signal=classify(pct(d['Overall Score']),threshold,sell_threshold)
+baseline_signal=classify(d['Overall Score'],threshold,sell_threshold)
 baseline_buy=pd.Series(baseline_signal,index=d.index).loc[scope.index].isin(['Buy','Strong Buy'])
 current_buy=scope.Signal.isin(['Buy','Strong Buy'])
 entered=int((current_buy & ~baseline_buy).sum()); exited=int((baseline_buy & ~current_buy).sum())
 def buy_change_caption():
- st.caption(f'Buy membership vs. default Balanced universe ranking: {entered} entered · {exited} left. Percentile cutoffs can keep the total Buy count stable even when the companies change.')
+ st.caption(f'Buy membership vs. default Balanced universe ranking: {entered} entered · {exited} left. Signals use score cutoffs; counts can change as weights change.')
 
 cols=['Ticker','Company','Sector','Overall Score','Overall Rank','Custom Score','Custom Rank','Signal','Metric Coverage %']
 def chart(fig): st.plotly_chart(fig,use_container_width=True,theme=None)
@@ -177,7 +177,7 @@ if page=='Market Overview':
  st.subheader('Investment signal distribution')
  signal_counts=scope.Signal.value_counts().reindex(list(SIGNAL_COLORS),fill_value=0).rename_axis('Signal').reset_index(name='Companies')
  chart(px.bar(signal_counts,x='Signal',y='Companies',color='Signal',color_discrete_map=SIGNAL_COLORS,text='Companies').update_layout(showlegend=False))
- st.caption('Signals use the custom percentile ranking, not forecasts of stock returns.')
+ st.caption('Signals use the Custom Score, not forecasts of stock returns.')
  st.subheader('Manufacturing group insights')
  group=scope.groupby('Sector'); summary=group.agg(Companies=('Ticker','size'),**{'Average overall score':('Overall Score','mean'),'Average custom score':('Custom Score','mean'),'Buy signals':('Signal',lambda x:x.isin(['Buy','Strong Buy']).sum())}).reset_index()
  st.dataframe(summary.round(2),hide_index=True)
@@ -235,7 +235,7 @@ elif page=='Stock Screener':
  with screener_summary:
   a,b,c,e=st.columns(4)
   a.metric('Companies',len(out)); b.metric('Buy signals',int(out.Signal.isin(['Buy','Strong Buy']).sum())); c.metric('Average overall score',f'{out["Overall Score"].mean():.2f}' if out['Overall Score'].notna().any() else 'N/A'); e.metric('Average custom score',f'{out["Custom Score"].mean():.2f}' if out['Custom Score'].notna().any() else 'N/A')
-  st.caption(f'Summary of the {len(out)} displayed companies, after all filters and display limits. Buy signals use the current custom ranking; ranks remain relative to the selected ranking basis.')
+  st.caption(f'Summary of the {len(out)} displayed companies, after all filters and display limits. Buy signals use the current Custom Score; ranks remain relative to the selected ranking basis.')
  st.caption(f'Showing {len(out)} of {len(s)} matching companies. Custom Rank follows the ranking basis and weights selected above.')
  st.dataframe(out,hide_index=True); st.download_button('Export results',out.to_csv(index=False),'screen.csv')
 elif page=='Chart Playground':
@@ -292,17 +292,17 @@ elif page=='Company Analysis':
  t=choose(); r=d[d.Ticker.eq(t)].iloc[0]; st.subheader(r.Company); st.write(r.Signal, ' | ',r.Sector)
  a,b,c,e=st.columns(4); a.metric('Overall Score',f'{r["Overall Score"]:.2f}'); b.metric('Overall Rank',f'{r["Overall Rank"]:.0f}' if pd.notna(r['Overall Rank']) else 'N/A'); c.metric('Custom Score',f'{r["Custom Score"]:.2f}'); e.metric('Custom Rank',f'{r["Custom Rank"]:.0f}' if pd.notna(r['Custom Rank']) else 'N/A')
  st.caption('Overall ranks use the full universe; custom ranks follow the selected ranking basis.')
- percentile=r['Custom Percentile']; signal=r['Signal']; strong_threshold=max(90,threshold)
+ percentile=r['Custom Percentile']; signal=r['Signal']; strong_threshold=max(80,threshold)
  if pd.isna(percentile):
   st.info('**Insufficient data.** A valid custom ranking could not be calculated with the selected weights and available financial data.')
  else:
-  reason=f'The company falls in the {signal} percentile band under the selected thresholds. This is a relative screening signal, not a forecast or short recommendation.'
+  reason=f'The company falls in the {signal} Custom Score band under the selected thresholds. This is a relative screening signal, not a forecast or short recommendation.'
   active_scores=scores.loc[r.name].where(pd.Series(weights).gt(0)).dropna().sort_values(ascending=False)
   detail=''
   if len(active_scores):
    detail=' Highest active factor scores: '+', '.join(f'{g} ({v:.1f}/100)' for g,v in active_scores.head(2).items())+'.'
    if len(active_scores)>2: detail+=f' Lowest active factor score: {active_scores.index[-1]} ({active_scores.iloc[-1]:.1f}/100).'
-  message=f'**{signal}.** Custom score: {r["Custom Score"]:.2f}/100; custom percentile: {percentile:.1f}/100 (Buy cutoff {threshold}; Sell cutoff {sell_threshold}; {relative.lower()}). {reason}{detail}'
+  message=f'**{signal}.** Custom score: {r["Custom Score"]:.2f}/100; custom percentile: {percentile:.1f}/100 (score-based Buy cutoff {threshold}; Sell cutoff {sell_threshold}; {relative.lower()}). {reason}{detail}'
   if signal in ['Strong Buy','Buy']: st.success(message)
   elif signal in ['Sell','Strong Sell']: st.warning(message)
   else: st.info(message)
@@ -505,7 +505,7 @@ else:
  with st.expander('Ranking system'):
   st.markdown('Each metric is ranked by percentile, with higher percentiles indicating more attractive values. Overall Score uses fixed Balanced weights; Custom Score uses your selected weights and ranking basis. Rank 1 is the highest score.')
   st.table(pd.DataFrame({'Factor':list(GROUPS),'Balanced weight (%)':PRESETS['Balanced']}))
-  st.markdown(f'**Strong Buy:** ≥ {max(90,threshold)}; **Buy:** ≥ {threshold} but below Strong Buy; **Neutral:** between {sell_threshold} and {threshold}; **Sell:** ≤ {sell_threshold} but above Strong Sell; **Strong Sell:** ≤ {min(10,sell_threshold)}. Missing scores are Insufficient Data. Signals are relative screening classifications, not trading recommendations.')
+  st.markdown(f'Signals are based on Custom Score, not rank percentile. **Strong Buy:** ≥ {max(80,threshold)}; **Buy:** ≥ {threshold} but below Strong Buy; **Neutral:** between {sell_threshold} and {threshold}; **Sell:** ≤ {sell_threshold} but above Strong Sell; **Strong Sell:** ≤ {min(20,sell_threshold)}. Missing scores are Insufficient Data. Signals are relative screening classifications, not trading recommendations.')
   st.caption('Missing metrics are excluded and available weights are renormalized. A factor needs 60% metric-weight coverage and a score needs 80% factor-weight coverage.')
  with st.expander('Portfolio and backtesting methodology'):
   st.markdown('**Portfolio Builder:** Compare allocations using historical returns, volatility, Sharpe ratio, beta and CAPM. Minimum variance minimizes portfolio risk; maximum Sharpe seeks the highest historical excess return per unit of risk. The efficient frontier illustrates the risk-return trade-off.')
